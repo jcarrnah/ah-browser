@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: |cff7a9effPortal|rPro
+## Notes: Portal selling desk: finds portal requests in chat, invites only riders you can serve, one-click portal and trade, gold stats.
+## Author: John Carr
+## Version: 1.0.0
+## SavedVariables: PortalProDB
+## SavedVariablesPerCharacter: PortalProChar
+## IconTexture: Interface\Icons\Spell_Arcane_PortalOrgrimmar
+
+Parse.lua
+Core.lua
+UI.lua
