@@ -313,7 +313,13 @@ PP.db.dryRun = false
 
 -- 18. advert goes to Trade
 PP.Advertise()
-check("advert posted", world.channel[#world.channel].kind == "CHANNEL" and world.channel[#world.channel].msg:find("Orgrimmar") ~= nil)
+local ad = world.channel[#world.channel]
+check("advert posted", ad.kind == "CHANNEL" and ad.msg:find("Undercity") ~= nil)
+check("advert leaves out my city", not ad.msg:find("portals to Orgrimmar"))
+PP.db.citiesIncludeHere = true
+PP.Advertise()
+check("advert includes my city when on", world.channel[#world.channel].msg:find("Orgrimmar or Undercity") ~= nil)
+PP.db.citiesIncludeHere = false
 
 -- 18b. price: locked until paid, underpaid, paid in full
 PP.db.price = 20000 -- 2g
@@ -379,6 +385,19 @@ world.tick()
 PP.UI.SaveFilters()
 SlashCmdList.PORTALPRO("test wtb port from uc to org")
 SlashCmdList.PORTALPRO("help")
+SlashCmdList.PORTALPRO("channels")
+-- blocked words apply to live chat and to /pp test
+PP.db.block = { "sleeping", "bag" }
+local printed = {}
+local realPrint = print
+print = function(...) table.insert(printed, table.concat({ ... }, " ")) end
+SlashCmdList.PORTALPRO("test wtb port sleeping bag")
+print = realPrint
+check("/pp test honours blocked words", (printed[#printed] or ""):find("blocked word") ~= nil)
+local n = #PP.tickets
+trade("wtb port sleeping bag uc", "Zed-Bag", "G-zed")
+check("live chat honours blocked words", #PP.tickets == n)
+PP.db.block = {}
 
 print(("%d/%d checks passed"):format(total - fails, total))
 os.exit(fails == 0 and 0 or 1)

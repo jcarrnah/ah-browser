@@ -610,7 +610,10 @@ function UI.BuildActivity(p)
     r:EnableMouse(true)
     r:SetScript("OnEnter", function(self)
       local e = self.entry
-      if e then tooltip(self, PP.Display(e.name), { e.msg and ("\"" .. e.msg .. "\"") or "", e.reason or "" }) end
+      if e then
+        tooltip(self, PP.Display(e.name), { e.msg and ("\"" .. e.msg .. "\"") or "", e.reason or "",
+          "|cff8a8fa3heard in " .. (e.channel or e.source or "?") .. "|r" })
+      end
     end)
     r:SetScript("OnLeave", hideTip)
     UI.logRows[i] = r
@@ -827,6 +830,8 @@ function UI.BuildSettings(p)
     "With a price set, the portal button in the queue stays locked until they've paid in full.")
   check(2, "Ban if they skip paying", "banSkippers",
     "With a price set, anyone who takes the portal without trading anything is banned.")
+  check(2, "{cities} includes my city", "citiesIncludeHere",
+    "Off: whispers and the advert leave out the city you're standing in (in Org you'd say 'Undercity' not 'Orgrimmar or Undercity').")
   check(2, "Cancel if they're elsewhere", "autoCancelWrongCity",
     "If an invited customer says 'im in UC' and you're not there, whisper them and remove them.")
   y[2] = y[2] - 4

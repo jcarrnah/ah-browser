@@ -43,6 +43,7 @@ local DEFAULTS = {
   -- after the invite
   whisperJoin = true, whisperPortalUp = true, whisperThanks = true,
   -- price: 0 = tips only
+  citiesIncludeHere = false,
   price = 0, payFirst = true, payTimeout = 180, banSkippers = true,
   markStar = true, kickAfterTravel = true,
   -- safety
@@ -207,6 +208,18 @@ function PP.MyPortals()
   return t
 end
 
+-- the portals worth advertising: all you know, minus the city you stand in
+-- (nobody in Org needs a portal to Org) unless the setting says otherwise
+function PP.OfferedPortals()
+  local mine = PP.MyPortals()
+  if PP.db.citiesIncludeHere then return mine end
+  local here = PP.CityHere()
+  local t = {}
+  for _, k in ipairs(mine) do if k ~= here then t[#t + 1] = k end end
+  if #t == 0 then return mine end
+  return t
+end
+
 function PP.CityName(key) return key and P.CITIES[key] and P.CITIES[key].name or "?" end
 function PP.CityTag(key) return key and P.CITIES[key] and P.CITIES[key].tag or "?" end
 
@@ -271,7 +284,7 @@ function PP.Format(text, t, extra)
   local repl = {
     name = t and PP.First(t.author) or "",
     city = t and t.dest and PP.CityName(t.dest) or "your city",
-    cities = PP.CityList(),
+    cities = PP.CityList(PP.OfferedPortals()),
     where = PP.Where(),
     price = PP.MoneyPlain(PP.db.price or 0),
     paid = PP.MoneyPlain(t and t.paid or 0),
@@ -634,7 +647,7 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
   local class = classOf(guid)
   local d = PP.Decide(req, src, class, author, guid)
   local entry = { name = author, msg = msg, reason = d.reason, dest = d.dest, from = d.from or req.from,
-    class = class, guid = guid, source = src }
+    class = class, guid = guid, source = src, channel = PP.lastChannel }
 
   if d.act == "skip" then
     entry.verdict = "skip"
@@ -924,6 +937,28 @@ function PP.Advertise()
   PP.lastAd = time()
 end
 
+-- What chat PortalPro can hear: only channels this character has joined reach addons.
+function PP.ListChannels()
+  local on = function(key) return PP.db[key] and "|cff5fd38alistening|r" or "|cffff6b6bnot listening|r (Settings)" end
+  PP.Print("Joined channels (addons only hear these):")
+  local list = { GetChannelList() }
+  local n = 0
+  for i = 1, #list, 3 do
+    local id, name = list[i], list[i + 1]
+    if type(name) == "string" then
+      n = n + 1
+      local low = name:lower()
+      local kind, key
+      if low:find("^trade") then kind, key = "Trade", "scanTrade"
+      elseif low:find("^general") or low:find("^localdefense") then kind, key = "your zone", "scanGeneral"
+      else kind, key = "other", "scanOther" end
+      print(("   %d. %s  -  %s, %s"):format(id, name, kind, on(key)))
+    end
+  end
+  if n == 0 then print("   none") end
+  print("   Say " .. on("scanSay") .. ", Yell " .. on("scanYell") .. ", Whispers " .. on("scanWhisper"))
+end
+
 -- ------------------------------------------------------------------ events
 local f = CreateFrame("Frame")
 PP.frame = f
@@ -964,8 +999,10 @@ f:SetScript("OnEvent", function(_, event, ...)
     return
   end
   if event == "CHAT_MSG_CHANNEL" then
-    local msg, author, _, _, _, _, zoneChannelID, _, _, _, _, guid = ...
+    local msg, author, _, channelName, _, _, zoneChannelID, _, _, _, _, guid = ...
+    PP.lastChannel = readable(channelName)
     PP.OnChat(event, msg, author, zoneChannelID, guid)
+    PP.lastChannel = nil
   elseif event:find("^CHAT_MSG_") and event ~= "CHAT_MSG_SYSTEM" then
     local msg, author, _, _, _, _, _, _, _, _, _, guid = ...
     PP.OnChat(event, msg, author, nil, guid)
@@ -1001,14 +1038,16 @@ SlashCmdList.PORTALPRO = function(input)
   elseif cmd == "toggle" then PP.SetEnabled(not PP.enabled)
   elseif cmd == "ad" then PP.Advertise()
   elseif cmd == "test" then
-    local req, why = P.Request(rest, { whisper = false })
+    -- same filters as live chat (blocked words, always-a-request phrases), heard in Trade
+    local req, why = P.Request(rest, { whisper = false, block = PP.db.block, triggers = PP.db.triggers })
     if not req then PP.Print("Not a request: " .. tostring(why)) return end
     local d = PP.Decide(req, "trade", nil, "Tester")
     PP.Print(("dest=%s from=%s -> %s (%s)"):format(tostring(req.dest), tostring(req.from), d.act, tostring(d.reason)))
+  elseif cmd == "channels" then PP.ListChannels()
   elseif cmd == "ban" and rest ~= "" then PP.Ban(rest, "manual")
   elseif cmd == "debug" then PP.db.debug = not PP.db.debug; PP.Print("debug " .. tostring(PP.db.debug))
   elseif cmd == "help" then
-    PP.Print("/pp - window | on | off | toggle | ad (advertise in Trade) | test <message> | ban <name>")
+    PP.Print("/pp - window | on | off | toggle | ad (advertise in Trade) | channels | test <message> | ban <name>")
   else
     if PP.ToggleUI then PP.ToggleUI() end
   end
