@@ -255,12 +255,12 @@ function UI.Build()
 
   -- tabs
   UI.tabs, UI.panels = {}, {}
-  local names = { "Queue", "Activity", "Stats", "Settings", "Messages", "Filters" }
+  local names = { "Queue", "Whispers", "Activity", "Stats", "Settings", "Messages", "Filters" }
   local x = 10
   for i, n in ipairs(names) do
-    local tb = Button(f, n, 92, 22)
+    local tb = Button(f, n, 84, 22)
     tb:SetPoint("TOPLEFT", x, -48)
-    x = x + 96
+    x = x + 88
     tb.name = n
     tb:SetScript("OnClick", function() UI.Select(i) end)
     UI.tabs[i] = tb
@@ -277,11 +277,12 @@ function UI.Build()
   UI.footer:SetPoint("BOTTOMRIGHT", -12, 10)
 
   UI.BuildQueue(UI.panels[1])
-  UI.BuildActivity(UI.panels[2])
-  UI.BuildStats(UI.panels[3])
-  UI.BuildSettings(UI.panels[4])
-  UI.BuildMessages(UI.panels[5])
-  UI.BuildFilters(UI.panels[6])
+  UI.BuildWhispers(UI.panels[2])
+  UI.BuildActivity(UI.panels[3])
+  UI.BuildStats(UI.panels[4])
+  UI.BuildSettings(UI.panels[5])
+  UI.BuildMessages(UI.panels[6])
+  UI.BuildFilters(UI.panels[7])
   UI.Select(PP.db.tab or 1)
 end
 
@@ -401,6 +402,16 @@ function UI.BuildQueue(p)
     r.status = font(r, "GameFontHighlightSmall")
     r.status:SetPoint("LEFT", r.dest, "RIGHT", 10, 0)
     r.status:SetWidth(80)
+
+    -- lowball offer waiting for you: approve (invite at their price); x declines
+    r.approve = Button(r, "", 84, 30)
+    r.approve:SetPoint("LEFT", r.dest, "RIGHT", 4, 0)
+    r.approve.baseColor = { 0.18, 0.42, 0.26, 1 }
+    r.approve:SetBackdropColor(unpack(r.approve.baseColor))
+    r.approve.hiColor = { 0.24, 0.55, 0.34, 1 }
+    r.approve:SetScript("OnClick", function() if r.ticket then PP.ApproveOffer(r.ticket) end end)
+    r.approve.tip = { "Approve offer", "Invite them at the price they offered. The x declines; the ... menu can decline with a whisper." }
+    r.approve:Hide()
 
     -- secure buttons: removing a group member is protected, so the click runs /uninvite itself
     local function closeAfterClick()
@@ -533,7 +544,6 @@ function UI.Menu(anchor, items)
   return m
 end
 
-StaticPopupDialogs = StaticPopupDialogs or {}
 StaticPopupDialogs.PORTALPRO_PRICE = {
   text = "What to charge %s?\n(e.g. 40s, 1g 20s, 1.5g)",
   button1 = ACCEPT or "Accept", button2 = CANCEL or "Cancel",
@@ -564,6 +574,12 @@ function UI.TicketMenu(anchor, t)
   add("Portal is up", function() PP.Whisper(t, "portalUp") end, not t.dest)
   add("Where I am / how it works", function() PP.Whisper(t, PP.JoinMessage(t)) end, not t.dest)
   add("Remind them to pay", function() PP.Whisper(t, "payReminder") end, PP.Owed(t) == 0)
+  if t.state == "offer" then
+    items[#items + 1] = { text = "Offers " .. PP.MoneyPlain(t.offer or 0), title = true }
+    add("Approve: invite at " .. PP.MoneyPlain(t.offer or 0), function() PP.ApproveOffer(t) end)
+    add("Decline, tell them the price", function() PP.DeclineOffer(t, true) end)
+    add("Decline quietly", function() PP.DeclineOffer(t, false) end)
+  end
   add("Open a whisper...", function()
     local tell = ChatFrame_SendTell or (ChatFrameUtil and ChatFrameUtil.SendTell)
     if tell then tell(t.author) end
@@ -628,6 +644,12 @@ function UI.RefreshQueue()
         r.trade:SetEnabled(false)
       end
       r.dest:SetEnabled(#mine > 0)
+      if t.state == "offer" then
+        r.approve.label:SetText("|cffffffffApprove|r\n" .. col("gold", PP.MoneyPlain(t.offer or 0)))
+        r.approve:Show()
+      else
+        r.approve:Hide()
+      end
       -- x and Ban run /uninvite through the secure click when the customer is in the group
       for _, b in ipairs({ r.kick, r.ban }) do
         if u then
@@ -650,8 +672,23 @@ function UI.RefreshQueue()
 end
 
 -- text that changes every second (safe in combat)
+-- the game won't let addons star you, so flash the star button until you click it
+function UI.TickStar()
+  local b = UI.starBtn
+  if not b then return end
+  local idx = GetRaidTargetIndex and PP.Readable(GetRaidTargetIndex("player"))
+  local need = PP.db.markStar and IsInGroup and IsInGroup() and idx ~= 1
+  b.flash = need and not b.flash or false
+  b.baseColor = b.flash and { 0.55, 0.45, 0.10, 1 } or nil
+  b:SetBackdropColor(unpack(b.baseColor or C.btn))
+  b:SetBackdropBorderColor(unpack(need and { 1, 0.82, 0.2, 1 } or C.border))
+  b.tip = need and { "Click to put the star on you", "You're not starred. The game only lets you do this with a click: this button, a portal button or the trade button." }
+    or { "Star on me", "Puts the star raid marker on you (needs a group). The portal, quick-cast and trade buttons do this too." }
+end
+
 function UI.TickQueue()
   if not UI.rows then return end
+  UI.TickStar()
   for _, r in ipairs(UI.rows) do
     local t = r.ticket
     if t and r:IsShown() then
@@ -660,7 +697,8 @@ function UI.TickQueue()
       r.dest.label:SetText(t.dest and col("text", PP.CityName(t.dest)) or col("warn", "Choose city"))
       local s
       local owed = PP.Owed(t)
-      if t.removeFlag then s = col("bad", "Remove: click x") .. "\n" .. col("muted", t.removeFlag)
+      if t.state == "offer" then s = ""
+      elseif t.removeFlag then s = col("bad", "Remove: click x") .. "\n" .. col("muted", t.removeFlag)
       elseif owed > 0 and (t.paid or 0) > 0 then s = col("warn", "Paid " .. PP.MoneyPlain(t.paid) .. ", owes " .. PP.MoneyPlain(owed))
       elseif (t.paid or 0) > 0 then s = col("gold", "Paid " .. PP.MoneyPlain(t.paid))
       elseif t.travelled then s = col("bad", "Gone, unpaid")
@@ -698,6 +736,7 @@ end
 local LOG_ROWS = 10
 local VERDICT = {
   invite = { "INVITED", "good" }, skip = { "SKIPPED", "warn" }, ask = { "ASKED", "info" }, dry = { "DRY RUN", "muted" },
+  offer = { "OFFER", "gold" },
 }
 function UI.BuildActivity(p)
   UI.logOffset, UI.logFilter = 0, "all"
@@ -798,6 +837,137 @@ function UI.RefreshActivity()
     end
   end
   UI.logEmpty:SetText(#list == 0 and col("muted", "Nothing yet. Requests heard in chat show up here.") or "")
+end
+
+-- ------------------------------------------------------------------ whispers
+local CONVO_ROWS = 13
+function UI.BuildWhispers(p)
+  UI.convoRows = {}
+  for i = 1, CONVO_ROWS do
+    local b = Button(p, "", 176, 22)
+    b:SetPoint("TOPLEFT", 0, -(i - 1) * 24)
+    b.label:ClearAllPoints()
+    b.label:SetPoint("LEFT", 8, 0)
+    b.label:SetWidth(130)
+    b.label:SetWordWrap(false)
+    b.badge = font(b, "GameFontHighlightSmall")
+    b.badge:SetPoint("RIGHT", -6, 0)
+    b.badge:SetJustifyH("RIGHT")
+    b:SetScript("OnClick", function(self)
+      if self.convo then UI.convoKey = self.convo.key; UI.RefreshWhispers() end
+    end)
+    b:Hide()
+    UI.convoRows[i] = b
+  end
+  local x, w = 186, W - 20 - 186
+  UI.convoHead = font(p, "GameFontNormal")
+  UI.convoHead:SetPoint("TOPLEFT", x, -2)
+  UI.convoHead:SetWidth(w)
+  local box = CreateFrame("Frame", nil, p, "BackdropTemplate")
+  box:SetPoint("TOPLEFT", x, -20)
+  box:SetSize(w, 226)
+  skin(box, C.panel)
+  local hist = CreateFrame("ScrollingMessageFrame", nil, box)
+  hist:SetPoint("TOPLEFT", 8, -6)
+  hist:SetPoint("BOTTOMRIGHT", -8, 6)
+  hist:SetFontObject(ChatFontNormal)
+  hist:SetJustifyH("LEFT")
+  hist:SetFading(false)
+  hist:SetMaxLines(120)
+  hist:EnableMouseWheel(true)
+  hist:SetScript("OnMouseWheel", function(self, d) if d > 0 then self:ScrollUp() else self:ScrollDown() end end)
+  UI.convoHist = hist
+
+  local e = CreateFrame("EditBox", nil, p, "BackdropTemplate")
+  skin(e, C.panel)
+  e:SetPoint("TOPLEFT", x, -252)
+  e:SetSize(w, 22)
+  e:SetFontObject(ChatFontNormal)
+  e:SetTextInsets(8, 8, 0, 0)
+  e:SetAutoFocus(false)
+  e:SetMaxLetters(255)
+  e:SetScript("OnEnterPressed", function(self)
+    local c = UI.convoKey and PP.convos[UI.convoKey]
+    if c and self:GetText() ~= "" then PP.Reply(c.author, self:GetText()) end
+    self:SetText("")
+  end)
+  e:SetScript("OnEscapePressed", e.ClearFocus)
+  UI.convoReply = e
+  local hint = font(p, "GameFontHighlightSmall")
+  hint:SetPoint("TOPLEFT", x, -278)
+  hint:SetText(col("muted", "Type a reply and press Enter, or use a quick reply:"))
+
+  -- quick replies work for anyone; for a customer they fill in their city and price
+  local quick = {
+    { "Thank you", function(c, t) if t then PP.Thank(t) else PP.Whisper({ author = c.author }, "thanks") end end },
+    { "Where I am", function(c, t) PP.Whisper(t or { author = c.author }, t and t.dest and PP.JoinMessage(t) or "askDest") end },
+    { "Portal up", function(c, t) PP.Whisper(t or { author = c.author }, "portalUp") end, true },
+    { "Invite", function(c, t)
+        if t then return end
+        local d = P.Reply(c.lines[#c.lines] and c.lines[#c.lines].text or "")
+        PP.InviteFromLog({ name = c.author, guid = c.guid, class = c.class, dest = d, source = "whisper",
+          msg = c.lines[#c.lines] and c.lines[#c.lines].text })
+      end },
+    { "Ban", function(c) PP.Ban(c.author, "from whispers") end },
+  }
+  UI.quickReplies = {}
+  local bw = (w - 4 * 6) / 5
+  for i, q in ipairs(quick) do
+    local b = Button(p, q[1], bw, 22)
+    b:SetPoint("TOPLEFT", x + (i - 1) * (bw + 6), -296)
+    b:SetScript("OnClick", function()
+      local c = UI.convoKey and PP.convos[UI.convoKey]
+      if c then q[2](c, PP.FindTicket(c.author, c.guid)); UI.RefreshWhispers() end
+    end)
+    b.needsTicket = q[3]
+    b.isInvite = (q[1] == "Invite")
+    UI.quickReplies[i] = b
+  end
+  UI.convoEmpty = font(p, "GameFontHighlight")
+  UI.convoEmpty:SetPoint("CENTER", 93, 20)
+  UI.convoEmpty:SetJustifyH("CENTER")
+end
+
+function UI.RefreshWhispers()
+  local list = PP.convoList
+  if not UI.convoKey or not PP.convos[UI.convoKey] then UI.convoKey = list[1] and list[1].key end
+  for i, b in ipairs(UI.convoRows) do
+    local c = list[i]
+    b.convo = c
+    if c then
+      local t = PP.FindTicket(c.author, c.guid)
+      b.label:SetText(nameText(c.author, c.class) .. (t and col("info", "  " .. (t.dest and PP.CityTag(t.dest) or "?")) or ""))
+      b.badge:SetText(c.unread > 0 and col("gold", c.unread) or col("muted", PP.Ago(c.last)))
+      b.baseColor = (c.key == UI.convoKey) and { 0.20, 0.25, 0.42, 1 } or C.btn
+      b:SetBackdropColor(unpack(b.baseColor))
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+  local c = UI.convoKey and PP.convos[UI.convoKey]
+  UI.convoHist:Clear()
+  if not c then
+    UI.convoHead:SetText("")
+    UI.convoEmpty:SetText(col("muted", "No whispers yet this session."))
+    for _, b in ipairs(UI.quickReplies) do b:SetEnabled(false) end
+    return
+  end
+  UI.convoEmpty:SetText("")
+  c.unread = 0
+  local t = PP.FindTicket(c.author, c.guid)
+  UI.convoHead:SetText(nameText(c.author, c.class) .. (t and col("muted", "  customer, " ..
+    (t.dest and PP.CityName(t.dest) or "no city yet") .. ((t.paid or 0) > 0 and (", paid " .. PP.MoneyPlain(t.paid)) or ""))
+    or col("muted", "  not in your queue")))
+  for _, l in ipairs(c.lines) do
+    local who = l.mine and ("|cffff80ffTo " .. PP.Display(c.author) .. "|r") or ("|cffff80ff" .. PP.Display(c.author) .. "|r")
+    UI.convoHist:AddMessage(col("muted", date("%H:%M", l.t)) .. " " .. who .. ": " ..
+      (l.mine and ("|cffffc0ff" .. l.text .. "|r") or ("|cffff80ff" .. l.text .. "|r")) ..
+      (l.auto and col("muted", " (auto)") or ""))
+  end
+  for _, b in ipairs(UI.quickReplies) do
+    b:SetEnabled(not (b.needsTicket and not (t and t.dest)) and not (b.isInvite and t))
+  end
 end
 
 -- ------------------------------------------------------------------ stats
@@ -957,6 +1127,8 @@ function UI.BuildSettings(p)
   check(1, "Pause in instances", "pauseInInstance")
   check(1, "Dry run (detect only)", "dryRun", "Log and show what it would do, but don't invite or whisper.")
   check(1, "Start ON at login", "startOn")
+  check(1, "Hide auto whispers in chat", "hideAutoWhispers",
+    "Keep PortalPro's automatic whispers out of your chat window. They still show in the Whispers tab.")
 
   head(2, "Who to invite")
   check(2, "Only riders in my city", "onlyMyCity",
@@ -979,7 +1151,10 @@ function UI.BuildSettings(p)
     "Trade is shared by every capital, so 'wtb port org' there could come from any city. Invite: invite and say where you are. Ask first: whisper and wait for a yes. Skip: ignore.")), 22)
   place(2, add(Cycle(p, "No city named", "noDestination",
     { { "invite", "Invite & ask" }, { "skip", "Skip" } },
-    "'wtb port' without a city: invite and ask where to, or ignore.")), 26)
+    "'wtb port' without a city: invite and ask where to, or ignore.")), 22)
+  place(2, add(Cycle(p, "Offer below price", "lowball",
+    { { "ask", "I approve" }, { "skip", "Skip" }, { "accept", "Accept" } },
+    "'wtb port uc 30s' when you charge more. I approve: it waits in the queue with an Approve button. Skip: ignore. Accept: invite at their price.")), 26)
   head(2, "Feedback")
   check(2, "Sound on invite", "sound")
   check(2, "Flash taskbar on join", "flash")
@@ -1050,6 +1225,7 @@ local MSG_ROWS = {
   { "underpaid", "Paid less than the price" },
   { "paidFull", "Paid in full" },
   { "deal", "You changed their price" },
+  { "declineOffer", "Declined their offer" },
 }
 function UI.BuildMessages(p)
   local hint = font(p, "GameFontHighlightSmall")
@@ -1058,7 +1234,7 @@ function UI.BuildMessages(p)
     col("muted", "   Enter saves. Empty = don't send."))
   UI.msgBoxes = {}
   for i, m in ipairs(MSG_ROWS) do
-    local y = -20 - (i - 1) * 22
+    local y = -20 - (i - 1) * 21
     local l = font(p, "GameFontHighlightSmall")
     l:SetPoint("TOPLEFT", 0, y - 3)
     l:SetWidth(176)
@@ -1267,12 +1443,18 @@ function PP.RefreshUI()
     col("muted", "     Queue: ") .. col("text", #PP.tickets))
   local tab = PP.db.tab
   if tab == 1 then UI.RefreshQueue()
-  elseif tab == 2 then UI.RefreshActivity()
-  elseif tab == 3 then UI.RefreshStats()
-  elseif tab == 4 then UI.RefreshSettings()
-  elseif tab == 5 then UI.RefreshMessages()
-  elseif tab == 6 then UI.RefreshFilters()
+  elseif tab == 2 then UI.RefreshWhispers()
+  elseif tab == 3 then UI.RefreshActivity()
+  elseif tab == 4 then UI.RefreshStats()
+  elseif tab == 5 then UI.RefreshSettings()
+  elseif tab == 6 then UI.RefreshMessages()
+  elseif tab == 7 then UI.RefreshFilters()
   end
+  -- unread whispers on the tab
+  local unread = PP.Unread()
+  local wt = UI.tabs[2]
+  local label = unread > 0 and (wt.name .. " " .. col("gold", "(" .. unread .. ")")) or wt.name
+  wt.label:SetText(tab == 2 and col("text", label) or col("muted", label))
   -- the queue's secure buttons must be configured even when another tab is open
   if tab ~= 1 and UI.dirty then UI.RefreshQueue() end
 end
@@ -1282,6 +1464,17 @@ function PP.TickUI()
     if PP.db.tab == 1 then UI.TickQueue() end
     if UI.dirty and not Combat() then UI.RefreshQueue() end
   end
+end
+
+function PP.OnOffer(t)
+  if PP.db.openOnJoin and UI.frame and not UI.frame:IsShown() and not Combat() then
+    UI.frame:Show()
+    UI.Select(1)
+  end
+end
+
+function PP.ShowingConvo(key)
+  return UI.frame and UI.frame:IsShown() and PP.db.tab == 2 and UI.convoKey == key
 end
 
 function PP.OnJoin(t)

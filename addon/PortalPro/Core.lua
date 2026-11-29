@@ -25,6 +25,7 @@ PP.DEFAULT_MESSAGES = {
   underpaid = "Got {paid}, thanks! The {city} portal is {price}, so {owed} to go.",
   paidFull = "Payment received, opening your {city} portal now!",
   deal = "Deal, {price} for the {city} portal. Open a trade with me when you're ready.",
+  declineOffer = "Sorry {name}, portals are {price}. Whisper me if that works for you!",
 }
 
 local DEFAULTS = {
@@ -46,6 +47,8 @@ local DEFAULTS = {
   -- price: 0 = tips only
   citiesIncludeHere = false,
   thankEmote = true,
+  lowball = "ask",          -- offer below the price: ask (approve in the queue) | skip | accept
+  hideAutoWhispers = false, -- keep PortalPro's automatic whispers out of the chat window
   price = 0, payFirst = true, payTimeout = 180, banSkippers = true,
   markStar = true, kickAfterTravel = true,
   -- safety
@@ -133,6 +136,8 @@ PP.SendChat = sendChat
 function PP.Whisper(t, which, extra)
   local text = PP.Format(PP.db.messages[which] or PP.DEFAULT_MESSAGES[which], t, extra)
   if text == "" then return end -- emptied on the Messages tab: don't send it
+  PP.autoSent = PP.autoSent or {}
+  PP.autoSent[text:sub(1, 255)] = GetTime()
   if PP.db.dryRun then PP.Print("|cff888888(dry run) would whisper " .. PP.Display(t.author) .. ":|r " .. text) return end
   sendChat(text, "WHISPER", t.author)
 end
@@ -399,7 +404,7 @@ end
 
 function PP.ActiveTickets()
   local n = 0
-  for _, t in ipairs(PP.tickets) do if t.state ~= "asking" then n = n + 1 end end
+  for _, t in ipairs(PP.tickets) do if t.state ~= "asking" and t.state ~= "offer" then n = n + 1 end end
   return n
 end
 
@@ -634,6 +639,18 @@ function PP.Decide(req, src, class, author, guid)
     end
   end
   if PP.ActiveTickets() >= (PP.db.maxTickets or 8) then return { act = "skip", dest = dest, reason = "queue is full" } end
+  -- a lowball offer ("wtb port uc 30s" when you charge 1g)
+  local price = PP.db.price or 0
+  if price > 0 and req.offer and req.offer < price then
+    local what = "offers " .. PP.MoneyPlain(req.offer) .. " (your price " .. PP.MoneyPlain(price) .. ")"
+    if PP.db.lowball == "skip" then
+      return { act = "skip", dest = dest, from = req.from, reason = what }
+    elseif PP.db.lowball == "accept" then
+      return { act = "invite", dest = dest, from = req.from, reason = what .. ", accepted", price = req.offer }
+    end
+    return { act = "approve", dest = dest, from = req.from, reason = what .. ": approve or decline in the queue",
+      offer = req.offer }
+  end
   return { act = "invite", dest = dest, from = req.from, reason = req.why }
 end
 
@@ -642,11 +659,67 @@ local function classOf(guid)
   local ok, _, class = pcall(GetPlayerInfoByGUID, guid)
   return ok and readable(class) or nil
 end
+PP.ClassOf = classOf
+
+-- ------------------------------------------------------------------ whisper conversations
+-- Every whisper in and out this session, by person, for the Whispers tab.
+PP.convos, PP.convoList = {}, {}
+function PP.AddWhisper(author, text, mine, guid)
+  author, text = readable(author), readable(text)
+  local k = PP.Key(author)
+  if not k or not text then return end
+  local c = PP.convos[k]
+  if not c then
+    c = { author = author, key = k, lines = {}, unread = 0 }
+    PP.convos[k] = c
+  end
+  if not mine then
+    c.author, c.guid = author, guid or c.guid
+    c.class = c.class or classOf(guid)
+  end
+  table.insert(c.lines, { t = time(), mine = mine, text = text, auto = mine and PP.autoSent and PP.autoSent[text] ~= nil })
+  while #c.lines > 60 do table.remove(c.lines, 1) end
+  c.last = time()
+  if not mine and not (PP.ShowingConvo and PP.ShowingConvo(k)) then c.unread = c.unread + 1 end
+  for i, x in ipairs(PP.convoList) do if x == c then table.remove(PP.convoList, i) break end end
+  table.insert(PP.convoList, 1, c)
+  while #PP.convoList > 40 do
+    local old = table.remove(PP.convoList)
+    PP.convos[old.key] = nil
+  end
+  PP.Refresh()
+end
+
+function PP.Unread()
+  local n = 0
+  for _, c in ipairs(PP.convoList) do n = n + c.unread end
+  return n
+end
+
+-- reply typed in the Whispers tab
+function PP.Reply(author, text)
+  if not author or not text or text == "" then return end
+  sendChat(text, "WHISPER", author)
+end
 
 -- Customer we already have says something: destination, "im in uc", "yes"...
 function PP.FollowUp(t, msg)
   local here = PP.CityHere()
   local origin = P.StatedOrigin(msg)
+  if t.state == "offer" then
+    -- they raise their offer: at or above the price, invite them straight away
+    local o = P.Offer(msg)
+    if o then
+      t.offer = o
+      if o >= (PP.db.price or 0) then
+        t.state, t.offer = "invited", nil
+        local ok = PP.RoomForOne()
+        if ok then PP.Invite(t) end
+      end
+      PP.Refresh()
+    end
+    return
+  end
   if t.state == "asking" then
     local clean = P.Clean(msg) or ""
     if (origin and origin == here) or clean:find("%f[%w]ye?s+%f[%W]") or clean:find("%f[%w]yep%f[%W]")
@@ -725,8 +798,17 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
     return
   end
   local tk = PP.NewTicket({ author = author, guid = guid, class = class, dest = d.dest, from = req.from,
-    msg = msg, source = src, state = (d.act == "ask") and "asking" or "invited" })
-  if d.act == "ask" then
+    msg = msg, source = src,
+    state = (d.act == "ask" and "asking") or (d.act == "approve" and "offer") or "invited" })
+  tk.price = d.price
+  if d.act == "approve" then
+    tk.offer = d.offer
+    entry.verdict = "offer"
+    PP.PlayAlert()
+    PP.Print(PP.Display(author) .. " offers " .. PP.Money(d.offer) .. " for " .. (d.dest and PP.CityName(d.dest) or "a portal") ..
+      ". Approve or decline it in the queue.")
+    if PP.OnOffer then PP.OnOffer(tk) end
+  elseif d.act == "ask" then
     PP.Whisper(tk, "askWhere")
     entry.verdict = "ask"
   else
@@ -734,6 +816,23 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
     entry.verdict = PP.db.dryRun and "dry" or "invite"
   end
   PP.AddLog(entry)
+end
+
+-- A lowball offer waiting for you: invite them at the price they offered...
+function PP.ApproveOffer(t)
+  local ok, why = PP.RoomForOne()
+  if not ok then PP.Print("Can't invite: " .. why) return end
+  t.price = t.offer
+  PP.Invite(t)
+  PP.AddLog({ verdict = "invite", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
+    reason = "offer of " .. PP.MoneyPlain(t.offer or 0) .. " approved" })
+  PP.Refresh()
+end
+
+-- ...or turn it down (optionally telling them the real price).
+function PP.DeclineOffer(t, tell)
+  if tell then PP.Whisper(t, "declineOffer") end
+  PP.Close(t, "declined")
 end
 
 -- Manually invite someone from the activity log ("invite anyway").
@@ -812,6 +911,8 @@ local function tick()
       PP.Close(t, "noaccept")
     elseif t.state == "asking" and now - t.invitedAt > 120 then
       PP.Close(t, "noanswer")
+    elseif t.state == "offer" and now - t.invitedAt > 300 then
+      PP.Close(t, "noanswer")
     elseif t.state == "joined" then
       local u = PP.UnitFor(t)
       local dist = u and distance(u)
@@ -865,7 +966,7 @@ end
 -- Calls the game may block. The block report names the function "UNKNOWN()" on this
 -- client, so we remember what we were doing instead, and give that thing up for good.
 local TRY_TEXT = {
-  star = "place raid markers, so the star goes on when you click a portal, trade or star button in the queue",
+  star = "place raid markers by themselves. The star goes on when you click a portal, trade or the flashing star button in the queue",
   raid = "turn the group into a raid, so a full party of 5 stops new invites. Convert to raid yourself to take more",
 }
 function PP.Try(what, fn, ...)
@@ -1107,6 +1208,16 @@ f:SetScript("OnEvent", function(_, event, ...)
   end
   if event == "PLAYER_LOGIN" then
     for _, e in ipairs(CHAT) do f:RegisterEvent(e) end
+    f:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
+    -- optional: hide PortalPro's own automatic whispers from the chat window
+    local addFilter = ChatFrame_AddMessageEventFilter or (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter)
+    if addFilter then
+      addFilter("CHAT_MSG_WHISPER_INFORM", function(_, _, msg)
+        msg = readable(msg)
+        local sent = msg and PP.autoSent and PP.autoSent[msg]
+        if PP.db.hideAutoWhispers and sent and GetTime() - sent < 30 then return true end
+      end)
+    end
     for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "TRADE_SHOW", "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE",
       "UI_INFO_MESSAGE", "UNIT_SPELLCAST_SUCCEEDED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_SYSTEM",
       "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
@@ -1125,7 +1236,15 @@ f:SetScript("OnEvent", function(_, event, ...)
     PP.lastChannel = readable(channelName)
     PP.OnChat(event, msg, author, zoneChannelID, guid)
     PP.lastChannel = nil
+  elseif event == "CHAT_MSG_WHISPER_INFORM" then
+    -- a whisper I sent: only for the conversation view, never a request
+    local msg, target = ...
+    PP.AddWhisper(target, msg, true)
   elseif event:find("^CHAT_MSG_") and event ~= "CHAT_MSG_SYSTEM" then
+    if event == "CHAT_MSG_WHISPER" then
+      local msg, author, _, _, _, _, _, _, _, _, _, guid = ...
+      PP.AddWhisper(author, msg, false, readable(guid))
+    end
     local msg, author, _, _, _, _, _, _, _, _, _, guid = ...
     PP.OnChat(event, msg, author, nil, guid)
   elseif event == "CHAT_MSG_SYSTEM" then

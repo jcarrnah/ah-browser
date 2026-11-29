@@ -117,6 +117,8 @@ UnitIsGroupLeader = function() return true end
 GetNumGroupMembers = function() return #world.party > 0 and #world.party + 1 or 0 end
 GetNumSubgroupMembers = function() return #world.party end
 GetTargetTradeMoney = function() return world.tradeMoney end
+world.filters = {}
+ChatFrame_AddMessageEventFilter = function(ev, fn) world.filters[ev] = fn end
 world.stars = 0
 SetRaidTarget = function(unit, i)
   if world.starProtected then
@@ -149,8 +151,24 @@ end
 
 -- ------------------------------------------------------------------ load
 local ns = {}
+local OUR_GLOBALS = { PortalProDB = true, PortalProChar = true, PortalPro = true,
+  SLASH_PORTALPRO1 = true, SLASH_PORTALPRO2 = true }
+local gameGlobals = {}
+for k in pairs(_G) do gameGlobals[k] = true end
+local taintedWrites = {}
+addonEnv = setmetatable({}, {
+  __index = _G,
+  __newindex = function(_, k, v)
+    if gameGlobals[k] or not OUR_GLOBALS[k] then taintedWrites[#taintedWrites + 1] = tostring(k) end
+    rawset(_G, k, v)
+  end,
+})
 for _, file in ipairs({ "Parse.lua", "Core.lua", "UI.lua" }) do
-  assert(loadfile(file))("PortalPro", ns)
+  -- every global the addon writes goes through here, so writes to game globals are caught:
+  -- even re-assigning the same value taints it in the real client (see the ESC bug)
+  local chunk = assert(loadfile(file))
+  setfenv(chunk, addonEnv)
+  chunk("PortalPro", ns)
 end
 local PP = ns.PP
 local onEvent = PP.frame._scripts.OnEvent
@@ -395,7 +413,7 @@ trade("wtb port uc", "Ivy-Vine", "G-ivy")
 world.party[1] = { name = "Ivy", guid = "G-ivy", class = "DRUID" }
 fire("GROUP_ROSTER_UPDATE")
 PP.UI.Toggle(true)
-for i = 1, 6 do PP.UI.Select(i) end
+for i = 1, 7 do PP.UI.Select(i) end
 PP.UI.Select(1)
 local row = PP.UI.rows[1]
 check("row shows ticket", row.ticket ~= nil and row._shown)
@@ -503,6 +521,70 @@ check("back to normal", PP.Owed(lou) == 10000)
 local t1 = PP.UI.TicketMenu(PP.UI.rows[1].tell, lou)
 check("menu builds", t1 ~= nil)
 PP.db.price = 0
+
+-- 23. lowball offer waits for approval
+for _, t in ipairs(PP.tickets) do PP.Close(t, "cancelled") end
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+PP.leavesUnpaid = 0
+if not PP.enabled then PP.SetEnabled(true) end
+PP.db.price = 10000
+local inv0 = #world.invites
+trade("wtb port to uc 30s", "Oli-Low", "G-oli")
+local oli = PP.tickets[1]
+check("lowball not invited", #world.invites == inv0 and oli and oli.state == "offer" and oli.offer == 3000)
+check("lowball logged as offer", lastLog().verdict == "offer")
+PP.UI.Toggle(true); PP.UI.Select(1)
+check("approve button shown", PP.UI.rows[1].approve._shown)
+PP.UI.rows[1].approve._scripts.OnClick(PP.UI.rows[1].approve)
+check("approved: invited at 30s", world.invites[#world.invites] == "Oli-Low" and PP.Price(oli) == 3000 and oli.state == "invited")
+PP.Close(oli, "cancelled")
+-- decline with the real price
+trade("wtb port to uc 20s", "Pip-Low", "G-pip")
+PP.DeclineOffer(PP.tickets[1], true)
+check("declined with whisper", #PP.tickets == 0 and world.whispers[#world.whispers].msg:find("portals are 1g") ~= nil)
+-- raises the offer to the price: invited straight away
+trade("wtb port to uc 50s", "Ray-Up", "G-ray")
+whisper("ok fine 1g", "Ray-Up", "G-ray")
+check("raised offer invited", world.invites[#world.invites] == "Ray-Up")
+PP.Close(PP.tickets[1], "cancelled")
+-- an offer at the price is a normal invite
+trade("wtb port to uc 1g", "Sal-Fair", "G-sal")
+check("offer at price invited", world.invites[#world.invites] == "Sal-Fair")
+PP.Close(PP.tickets[1], "cancelled")
+PP.db.price = 0
+
+-- 24. whisper conversations
+whisper("hey are you selling ports?", "Tia-Chat", "G-tia")
+local convo = PP.convos[PP.Key("Tia-Chat")]
+check("whisper recorded", convo and #convo.lines == 1 and convo.unread == 1)
+fire("CHAT_MSG_WHISPER_INFORM", "yes, where to?", "Tia-Chat")
+check("my reply recorded", #convo.lines == 2 and convo.lines[2].mine)
+check("unread count", PP.Unread() >= 1)
+PP.UI.Select(2)
+check("opening clears unread", convo.unread == 0 or PP.UI.convoKey ~= convo.key)
+PP.UI.convoKey = convo.key; PP.UI.RefreshWhispers()
+check("selected convo read", convo.unread == 0)
+-- my own whisper to a customer must not be read as their follow-up
+trade("wtb port uc", "Uma-Cust", "G-uma")
+local uma = PP.tickets[1]
+fire("CHAT_MSG_WHISPER_INFORM", "im in tb lol", "Uma-Cust")
+check("own whisper isn't a follow-up", PP.tickets[1] == uma and not uma.removeFlag)
+-- hide auto whispers
+PP.Whisper(uma, "thanks")
+local f = world.filters["CHAT_MSG_WHISPER_INFORM"]
+PP.db.hideAutoWhispers = true
+check("auto whisper hidden", f and f(nil, "CHAT_MSG_WHISPER_INFORM", world.whispers[#world.whispers].msg) == true)
+check("manual whisper shown", f and not f(nil, "CHAT_MSG_WHISPER_INFORM", "a message I typed myself"))
+PP.db.hideAutoWhispers = false
+-- quick reply from the whispers tab
+PP.UI.convoKey = convo.key; PP.UI.RefreshWhispers()
+local wb = #world.whispers
+PP.UI.quickReplies[1]._scripts.OnClick(PP.UI.quickReplies[1])
+check("quick thank you sent", #world.whispers == wb + 1 and world.whispers[#world.whispers].to == "Tia-Chat")
+PP.Reply("Tia-Chat", "typed reply")
+check("typed reply sent", world.whispers[#world.whispers].msg == "typed reply")
+
+check("no game globals written (taint): " .. table.concat(taintedWrites, ", "), #taintedWrites == 0)
 
 print(("%d/%d checks passed"):format(total - fails, total))
 os.exit(fails == 0 and 0 or 1)

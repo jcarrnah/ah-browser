@@ -108,6 +108,16 @@ check("origin: im in uc", P.StatedOrigin("im in uc"), "UC")
 check("origin: i'm at tb atm", P.StatedOrigin("i'm at tb atm"), "TB")
 check("origin: org pls (none)", P.StatedOrigin("org pls"), nil)
 
+-- money offered in the message
+check("offer 30s", P.Offer("wtb port uc 30s"), 3000)
+check("offer 1g 50s", P.Offer("wtb port to org, 1g 50s"), 15000)
+check("offer 1g50s", P.Offer("wtb port org 1g50s"), 15000)
+check("offer 1.5g", P.Offer("1.5g for a port to uc"), 15000)
+check("offer 50 silver", P.Offer("lf port uc paying 50 silver"), 5000)
+check("no offer: level", P.Offer("LF 60 mage port to uc"), nil)
+check("no offer: lf2m", P.Offer("lf2m port"), nil)
+check("request carries offer", (P.Request("wtb port to uc 30s") or {}).offer, 3000)
+
 -- extra aliases
 P.SetExtraAliases({ OG = { "orggy" } })
 r = P.Request("wtb port orggy")

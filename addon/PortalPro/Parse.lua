@@ -211,7 +211,27 @@ function P.Request(raw, opts)
     return nil, "asks for a mage but names no destination"
   end
   local why = trig and ("trigger '" .. trig .. "'") or (service and ("'" .. service .. "'") or (mage and "'mage'") or "city reply")
-  return { dest = dest, from = from, fromExplicit = fromExplicit, choices = choices, why = why }
+  return { dest = dest, from = from, fromExplicit = fromExplicit, choices = choices, why = why, offer = P.Offer(raw) }
+end
+
+-- Money named in a message: "30s", "1g 50s", "1g50s", "1.5g", "50 silver" -> copper, or nil.
+-- Only numbers followed by a money unit count, so "lf 60 mage" or "lf2m" are not money.
+local MONEY_UNIT = { g = 10000, gold = 10000, gld = 10000, s = 100, silver = 100, sil = 100, slv = 100,
+  c = 1, copper = 1, cop = 1 }
+function P.Offer(raw)
+  local msg = P.Clean(raw)
+  if not msg then return nil end
+  local total, found, lastE = 0, false, nil
+  for s, num, unit, e in msg:gmatch("()(%d+%.?%d*)%s?(%a+)()") do
+    local mult = MONEY_UNIT[unit]
+    if mult then
+      if found and not msg:sub(lastE, s - 1):match("^[%s,]*$") then break end -- a second, separate amount
+      total, found, lastE = total + tonumber(num) * mult, true, e
+    elseif found then
+      break
+    end
+  end
+  return found and math.floor(total + 0.5) or nil
 end
 
 -- Only the city, for answers like "stormwind pls" after we asked which city.
