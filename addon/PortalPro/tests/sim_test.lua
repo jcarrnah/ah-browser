@@ -13,7 +13,11 @@ local function stub(kind)
     elseif k == "GetScript" then fn = function(self, ev) return self._scripts[ev] end
     elseif k == "CreateFontString" or k == "CreateTexture" then fn = function() return stub(k) end
     elseif k == "GetCheckedTexture" then fn = function() return stub("tex") end
-    elseif k == "SetText" then fn = function(self, s) self._text = s end
+    elseif k == "SetText" then fn = function(self, s)
+      self._text = s
+      if self._scripts.OnTextChanged then self._scripts.OnTextChanged(self, false) end -- the client fires it too
+    end
+    elseif k == "Insert" then fn = function(self, s) self:SetText((self._text or "") .. s) end
     elseif k == "GetText" then fn = function(self) return self._text end
     elseif k == "SetShown" then fn = function(self, v) self._shown = v and true or false end
     elseif k == "Show" then fn = function(self) self._shown = true end
@@ -181,6 +185,8 @@ local function check(label, cond)
 end
 local function lastLog() return PP.log[1] or {} end
 
+-- saved variables from an older version: the old fixed advert text
+PortalProDB = { messages = { ad = "WTS portals to {cities}! I'm at {where}, whisper me your city." } }
 fire("ADDON_LOADED", "PortalPro")
 fire("PLAYER_LOGIN")
 check("starts off", PP.enabled == false)
@@ -301,8 +307,10 @@ fire("GROUP_ROSTER_UPDATE")
 trade("LF 60 mage water in UC, will tip", "Scoots-Mcgootz", "G-scoots")
 check("mage water ignored", #PP.tickets == 0)
 
--- 13. no city named -> invite and ask on join
+-- 13. no city named, more than one city on offer -> invite and ask on join
+PP.db.citiesIncludeHere = true -- offers Org and UC
 trade("wtb portal", "Eve-Hill", "G-eve")
+PP.db.citiesIncludeHere = false
 check("no-city invited", PP.tickets[1] and PP.tickets[1].dest == nil)
 world.party[1] = { name = "Eve", guid = "G-eve", class = "PRIEST" }
 fire("GROUP_ROSTER_UPDATE")
@@ -313,6 +321,15 @@ check("join whisper after dest", world.whispers[#world.whispers].msg:find("Under
 -- asks for a city I can't do after having one: keep UC
 whisper("actually tb?", "Eve-Hill", "G-eve")
 check("keeps dest when asked for unknown", PP.tickets[1] and PP.tickets[1].dest == "UC")
+PP.Cancel(PP.tickets[1]); world.party = {}; fire("GROUP_ROSTER_UPDATE")
+
+-- 13b. no city named, only one city on offer (in Org, knows Org + UC) -> it's UC
+trade("wtb portal", "Gil-Hill", "G-gil")
+check("single city filled in", PP.tickets[1] and PP.tickets[1].dest == "UC")
+world.party[1] = { name = "Gil", guid = "G-gil", class = "PRIEST" }
+fire("GROUP_ROSTER_UPDATE")
+check("single city: no 'where to'", world.whispers[#world.whispers].msg:find("Where to") == nil
+  and world.whispers[#world.whispers].msg:find("Undercity") ~= nil)
 PP.Cancel(PP.tickets[1]); world.party = {}; fire("GROUP_ROSTER_UPDATE")
 
 -- 14. Trade 'ask first' mode
@@ -358,7 +375,77 @@ check("advert leaves out my city", not ad.msg:find("portals to Orgrimmar"))
 PP.db.citiesIncludeHere = true
 PP.Advertise()
 check("advert includes my city when on", world.channel[#world.channel].msg:find("Orgrimmar or Undercity") ~= nil)
+check("advert, several cities", world.channel[#world.channel].msg:find("portals to") ~= nil
+  and world.channel[#world.channel].msg:find('whisper "inv" and your city') ~= nil)
 PP.db.citiesIncludeHere = false
+check("advert, one city", ad.msg == 'WTS portal to Undercity, tips welcome! I\'m at Orgrimmar (Valley of Strength), whisper "inv" for an invite.')
+PP.db.keywordRequired = false
+PP.Advertise()
+check("advert, no keyword", world.channel[#world.channel].msg:find("whisper me for an invite") ~= nil)
+PP.db.keywordRequired = true
+PP.db.price = 15000
+PP.Advertise()
+check("advert, priced", world.channel[#world.channel].msg:find("Undercity, 1g 50s!") ~= nil)
+PP.db.citiesIncludeHere = true
+PP.Advertise()
+check("advert, priced each", world.channel[#world.channel].msg:find("1g 50s each") ~= nil)
+PP.db.citiesIncludeHere = false
+PP.db.price = 0
+-- an advert saved with the old fixed text upgrades to the smart one
+check("old advert migrates", PP.db.messages.ad == PP.DEFAULT_MESSAGES.ad)
+
+-- 18a. invite keyword for whispers
+local inv0, w0 = #world.invites, #world.whispers
+whisper("port to uc pls", "Abe-Key", "G-abe")
+check("whisper without keyword: no invite", #world.invites == inv0 and #PP.tickets == 0)
+check("whisper without keyword: told the keyword", #world.whispers == w0 + 1
+  and world.whispers[#world.whispers].msg:find('"inv"') ~= nil)
+whisper("hey how are you", "Bo-Chat", "G-bo")
+check("chat whisper: no reply", #world.whispers == w0 + 1)
+whisper("inv", "Cy-Key", "G-cy")
+check("keyword alone invites", world.invites[#world.invites] == "Cy-Key" and PP.tickets[1].dest == "UC")
+PP.Cancel(PP.tickets[1])
+whisper("INV uc pls", "Di-Key", "G-di")
+check("keyword with a city", world.invites[#world.invites] == "Di-Key")
+PP.Cancel(PP.tickets[1])
+whisper("invite me", "Ed-Key", "G-ed")
+check("'invite' is not the keyword 'inv'", world.invites[#world.invites] ~= "Ed-Key")
+PP.db.keywordRequired = false
+whisper("port to uc pls", "Fy-Key", "G-fy")
+check("keyword off: plain whisper invites", world.invites[#world.invites] == "Fy-Key")
+PP.Cancel(PP.tickets[1])
+PP.db.keywordRequired = true
+
+-- 18c. one at a time: line up
+PP.db.oneAtATime = "line"
+trade("wtb port uc", "Al-One", "G-al1")
+check("first one invited", world.invites[#world.invites] == "Al-One")
+trade("wtb port uc", "Bea-Two", "G-bea")
+local bea = PP.FindTicket("Bea-Two")
+check("second waits in line", bea and bea.state == "waiting" and world.invites[#world.invites] == "Al-One")
+check("told their place", world.whispers[#world.whispers].to == "Bea-Two"
+  and world.whispers[#world.whispers].msg:find("#1 in line") ~= nil)
+check("logged as in line", lastLog().verdict == "wait")
+trade("wtb port uc", "Cal-Three", "G-cal")
+check("third is #2", PP.LinePos(PP.FindTicket("Cal-Three")) == 2)
+world.party[1] = { name = "Al", guid = "G-al1", class = "WARRIOR" }
+fire("GROUP_ROSTER_UPDATE")
+world.tick()
+check("still busy while Al is in group", bea.state == "waiting")
+PP.FindTicket("Al-One").travelled = true
+world.tick()
+check("Bea invited once Al is through", bea.state == "invited" and world.invites[#world.invites] == "Bea-Two")
+check("Cal still waiting", PP.FindTicket("Cal-Three").state == "waiting" and PP.LinePos(PP.FindTicket("Cal-Three")) == 1)
+-- skip mode ignores new requests while busy, without a cooldown
+PP.db.oneAtATime = "skip"
+local nInv = #world.invites
+trade("wtb port uc", "Dot-Four", "G-dot")
+check("skip mode: ignored while busy", #world.invites == nInv and not PP.FindTicket("Dot-Four")
+  and lastLog().reason:find("one at a time") ~= nil)
+check("skip mode: no cooldown", PP.cooldown[PP.Key("Dot-Four")] == nil)
+PP.db.oneAtATime = "off"
+for i = #PP.tickets, 1, -1 do PP.Close(PP.tickets[i], "cancelled") end
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
 
 -- 18b. price: locked until paid, underpaid, paid in full
 PP.db.price = 20000 -- 2g
@@ -413,7 +500,33 @@ trade("wtb port uc", "Ivy-Vine", "G-ivy")
 world.party[1] = { name = "Ivy", guid = "G-ivy", class = "DRUID" }
 fire("GROUP_ROSTER_UPDATE")
 PP.UI.Toggle(true)
-for i = 1, 7 do PP.UI.Select(i) end
+for i = 1, 5 do PP.UI.Select(i) end
+for i = 1, 7 do PP.UI.SelectPage(i) end
+check("setup pages build and refresh", PP.db.setupPage == 7)
+-- messages page: pick a message, edit, preview, save, don't send
+PP.UI.SelectPage(6)
+PP.UI.SelectMessage("portalUp")
+local mbox = PP.UI.msgBox.edit
+check("editor loads the message", mbox:GetText() == PP.db.messages.portalUp)
+check("preview fills placeholders", (PP.UI.msgPreview._text or ""):find("Undercity portal is up") ~= nil)
+mbox:SetText("Your {city}\nportal is up")
+check("newlines become spaces", mbox:GetText() == "Your {city} portal is up")
+mbox._scripts.OnEnterPressed(mbox)
+check("enter saves", PP.db.messages.portalUp == "Your {city} portal is up")
+PP.UI.SelectMessage("noTip")
+check("switching message loads it", mbox:GetText() == PP.db.messages.noTip)
+PP.db.messages.portalUp = PP.DEFAULT_MESSAGES.portalUp
+check("message reset is its own popup", StaticPopupDialogs.PORTALPRO_RESET == nil)
+-- advert page
+PP.UI.SelectPage(5)
+check("advert preview", (PP.UI.adPreview._text or ""):find("WTS portal to Undercity") ~= nil)
+check("advert marked smart", (PP.UI.adState._text or ""):find("Smart advert") ~= nil)
+PP.UI.adBox.edit:SetText("WTS ports {pricing}")
+PP.UI.adBox.edit:Insert("{ask}")
+PP.UI.adBox.edit._scripts.OnEnterPressed(PP.UI.adBox.edit)
+check("advert saved custom", PP.db.messages.ad == "WTS ports {pricing}{ask}"
+  and (PP.UI.adState._text or ""):find("Custom advert") ~= nil)
+PP.db.messages.ad = PP.DEFAULT_MESSAGES.ad
 PP.UI.Select(1)
 local row = PP.UI.rows[1]
 check("row shows ticket", row.ticket ~= nil and row._shown)

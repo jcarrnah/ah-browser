@@ -167,6 +167,36 @@ local function NumberBox(parent, label, key, tip, min, max, scale)
   return f
 end
 
+local function TextBox(parent, label, key, tip, width)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(190, 20)
+  local t = font(f, "GameFontHighlightSmall")
+  t:SetPoint("LEFT")
+  t:SetText(label)
+  local e = CreateFrame("EditBox", nil, f, "BackdropTemplate")
+  skin(e, C.panel)
+  e:SetSize(width or 80, 18)
+  e:SetPoint("RIGHT")
+  e:SetFontObject(ChatFontNormal)
+  e:SetJustifyH("CENTER")
+  e:SetAutoFocus(false)
+  e:SetMaxLetters(24)
+  local function save()
+    local v = (e:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if v ~= "" then PP.db[key] = v end
+    e:SetText(PP.db[key] or "")
+    PP.Refresh()
+    e:ClearFocus()
+  end
+  e:SetScript("OnEnterPressed", save)
+  e:SetScript("OnEditFocusLost", save)
+  e:SetScript("OnEscapePressed", function(self) self:SetText(PP.db[key] or ""); self:ClearFocus() end)
+  e:SetScript("OnEnter", function(self) if tip then tooltip(self, label, { tip }) end end)
+  e:SetScript("OnLeave", hideTip)
+  f.Sync = function() if not e:HasFocus() then e:SetText(PP.db[key] or "") end end
+  return f
+end
+
 local function Heading(parent, text)
   local h = font(parent, "GameFontNormal")
   h:SetText(col("accent", text))
@@ -255,12 +285,13 @@ function UI.Build()
 
   -- tabs
   UI.tabs, UI.panels = {}, {}
-  local names = { "Queue", "Whispers", "Activity", "Stats", "Settings", "Messages", "Filters" }
+  local names = { "Queue", "Whispers", "Activity", "Stats", "Setup" }
+  local tw = math.floor((W - 20 - 4 * (#names - 1)) / #names)
   local x = 10
   for i, n in ipairs(names) do
-    local tb = Button(f, n, 84, 22)
+    local tb = Button(f, n, tw, 22)
     tb:SetPoint("TOPLEFT", x, -48)
-    x = x + 88
+    x = x + tw + 4
     tb.name = n
     tb:SetScript("OnClick", function() UI.Select(i) end)
     UI.tabs[i] = tb
@@ -271,7 +302,12 @@ function UI.Build()
     UI.panels[i] = p
   end
 
-  -- footer
+  -- footer: its own strip under a divider, so no page can run into it
+  local strip = f:CreateTexture(nil, "ARTWORK")
+  strip:SetColorTexture(unpack(C.border))
+  strip:SetPoint("BOTTOMLEFT", 1, 26)
+  strip:SetPoint("BOTTOMRIGHT", -1, 26)
+  strip:SetHeight(1)
   UI.footer = font(f, "GameFontHighlightSmall")
   UI.footer:SetPoint("BOTTOMLEFT", 12, 10)
   UI.footer:SetPoint("BOTTOMRIGHT", -12, 10)
@@ -280,10 +316,14 @@ function UI.Build()
   UI.BuildWhispers(UI.panels[2])
   UI.BuildActivity(UI.panels[3])
   UI.BuildStats(UI.panels[4])
-  UI.BuildSettings(UI.panels[5])
-  UI.BuildMessages(UI.panels[6])
-  UI.BuildFilters(UI.panels[7])
-  UI.Select(PP.db.tab or 1)
+  UI.BuildSetup(UI.panels[5])
+  -- older versions had Settings / Messages / Filters as tabs 5-7
+  local tab = PP.db.tab or 1
+  if tab > #names then
+    PP.db.setupPage = (tab == 6 and 6) or (tab == 7 and 7) or PP.db.setupPage
+    tab = 5
+  end
+  UI.Select(tab)
 end
 
 function UI.Select(i)
@@ -570,6 +610,13 @@ StaticPopupDialogs.PORTALPRO_PRICE = {
 function UI.TicketMenu(anchor, t)
   local items = { { text = PP.Display(t.author), title = true } }
   local function add(text, fn, disabled) items[#items + 1] = { text = text, fn = fn, disabled = disabled } end
+  if t.state == "waiting" then
+    add("Invite now (skip the line)", function()
+      local ok, why = PP.RoomForOne()
+      if not ok then PP.Print("Can't invite: " .. why) return end
+      PP.Invite(t); PP.Refresh()
+    end)
+  end
   add("Thank you", function() PP.Thank(t) end)
   add("Portal is up", function() PP.Whisper(t, "portalUp") end, not t.dest)
   add("Where I am / how it works", function() PP.Whisper(t, PP.JoinMessage(t)) end, not t.dest)
@@ -604,6 +651,7 @@ end
 
 local STATUS = {
   asking = { "Asked where", "info" }, invited = { "Invited", "warn" }, joined = { "In group", "good" },
+  waiting = { "In line", "info" },
 }
 
 function UI.RefreshQueue()
@@ -698,6 +746,7 @@ function UI.TickQueue()
       local s
       local owed = PP.Owed(t)
       if t.state == "offer" then s = ""
+      elseif t.state == "waiting" then s = col("info", "In line #" .. (PP.LinePos(t) or 1)) .. "\n" .. col("muted", "waited " .. PP.Ago(t.waitAt))
       elseif t.removeFlag then s = col("bad", "Remove: click x") .. "\n" .. col("muted", t.removeFlag)
       elseif owed > 0 and (t.paid or 0) > 0 then s = col("warn", "Paid " .. PP.MoneyPlain(t.paid) .. ", owes " .. PP.MoneyPlain(owed))
       elseif (t.paid or 0) > 0 then s = col("gold", "Paid " .. PP.MoneyPlain(t.paid))
@@ -736,7 +785,7 @@ end
 local LOG_ROWS = 10
 local VERDICT = {
   invite = { "INVITED", "good" }, skip = { "SKIPPED", "warn" }, ask = { "ASKED", "info" }, dry = { "DRY RUN", "muted" },
-  offer = { "OFFER", "gold" },
+  offer = { "OFFER", "gold" }, wait = { "IN LINE", "info" },
 }
 function UI.BuildActivity(p)
   UI.logOffset, UI.logFilter = 0, "all"
@@ -1100,89 +1149,172 @@ function UI.RefreshStats()
   UI.week:SetText(col("muted", "Last 7 days: ") .. PP.Money(week) .. col("muted", "  over " .. wtrips .. " trips"))
 end
 
--- ------------------------------------------------------------------ settings
-function UI.BuildSettings(p)
-  UI.syncs = {}
-  local function add(w) UI.syncs[#UI.syncs + 1] = w; return w end
-  local colX = { 0, 218, 436 }
-  local y = { 0, 0, 0 }
-  local function place(c, w, h)
-    w:SetPoint("TOPLEFT", colX[c], y[c])
-    y[c] = y[c] - (h or 20)
-  end
-  local function head(c, text) place(c, Heading(p, text), 22) end
-  local function check(c, label, key, tip, fn) place(c, add(Check(p, label, key, tip, fn)), 20) end
+-- ------------------------------------------------------------------ setup
+-- One "Setup" tab with a side menu; each page has room to breathe.
+local NAVW = 118
+local CW = W - 20 - NAVW - 12 -- content width of a setup page
+local CH = H - 78 - 30         -- content height
 
-  head(1, "Listen to")
-  check(1, "Say", "scanSay")
-  check(1, "Yell", "scanYell")
-  check(1, "Whispers", "scanWhisper")
-  check(1, "General (your zone)", "scanGeneral")
-  check(1, "Trade", "scanTrade")
-  check(1, "Other channels (LFG, world)", "scanOther")
-  y[1] = y[1] - 8
-  head(1, "Safety")
-  check(1, "AFK guard", "afkGuard", "Turn off after several customers in a row leave without paying.")
-  check(1, "Pause while I'm AFK", "pauseWhenAFK")
-  check(1, "Pause in instances", "pauseInInstance")
-  check(1, "Dry run (detect only)", "dryRun", "Log and show what it would do, but don't invite or whisper.")
-  check(1, "Start ON at login", "startOn")
-  check(1, "Hide auto whispers in chat", "hideAutoWhispers",
+local PLACEHOLDERS = {
+  { "name", "Their first name." },
+  { "city", "The city they're going to." },
+  { "cities", "The cities you can portal to from here." },
+  { "where", "Where you're standing, e.g. Orgrimmar (Valley of Strength)." },
+  { "price", "Your price for them, or \"free\"." },
+  { "paid", "What they've paid so far." },
+  { "owed", "What they still owe." },
+  { "keyword", "The invite keyword." },
+  { "portals", "\"portal to Undercity\", or \"portals to Undercity or Thunder Bluff\"." },
+  { "pricing", "Your price (\"1g each\" for several cities), or \"tips welcome\"." },
+  { "ask", "How to ask, e.g. whisper \"inv\" for an invite." },
+  { "line", "Their place in line (One at a time)." },
+}
+
+local function Layout(p, colX)
+  local L = { y = {} }
+  for i in ipairs(colX) do L.y[i] = 0 end
+  local function sync(w) UI.syncs[#UI.syncs + 1] = w; return w end
+  function L.place(c, w, h) w:SetPoint("TOPLEFT", colX[c], L.y[c]); L.y[c] = L.y[c] - (h or 20); return w end
+  function L.head(c, text) L.place(c, Heading(p, text), 22) end
+  function L.gap(c, n) L.y[c] = L.y[c] - (n or 10) end
+  function L.check(c, ...) L.place(c, sync(Check(p, ...)), 20) end
+  function L.widget(c, w, h) L.place(c, sync(w), h or 22) end
+  function L.note(c, text, w, h)
+    local n = font(p, "GameFontHighlightSmall")
+    n:SetWidth(w or 240)
+    n:SetText(col("muted", text))
+    L.place(c, n, h or 30)
+  end
+  return L
+end
+
+-- a wrap-around row of placeholder buttons; onPick("{name}")
+local function Chips(p, w, onPick)
+  local holder = CreateFrame("Frame", nil, p)
+  local x, y = 0, 0
+  for _, ph in ipairs(PLACEHOLDERS) do
+    local text = "{" .. ph[1] .. "}"
+    local b = Button(holder, col("accent", text), 10, 18)
+    local bw = math.max(40, (b.label:GetStringWidth() or 0) + 12)
+    b:SetWidth(bw)
+    if x > 0 and x + bw > w then x, y = 0, y - 22 end
+    b:SetPoint("TOPLEFT", x, y)
+    x = x + bw + 4
+    b.tip = { text, ph[2], "Click to insert it." }
+    b:SetScript("OnClick", function() onPick(text) end)
+  end
+  holder:SetSize(w, -y + 18)
+  return holder
+end
+
+-- multi-line box for one whisper (whispers are one line, so newlines become spaces)
+local function Editor(p, w, h, onChange)
+  local box = MultiBox(p, w, h)
+  local e = box.edit
+  e:SetMaxLetters(255)
+  box.count = font(p, "GameFontHighlightSmall")
+  box.count:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -3)
+  box.count:SetJustifyH("RIGHT")
+  e:SetScript("OnTextChanged", function(self)
+    local t = self:GetText() or ""
+    if t:find("[\r\n]") then self:SetText((t:gsub("[\r\n]+", " "))) return end
+    box.count:SetText(col("muted", #t .. "/255"))
+    if onChange then onChange(t) end
+  end)
+  return box
+end
+
+local function previewTicket()
+  local price = PP.db.price or 0
+  return { author = "Thrall-Hellscream", dest = PP.OfferedPortals()[1] or "OG",
+    paid = price > 0 and math.floor(price / 2) or 0 }
+end
+
+local SETUP_PAGES = { "General", "Invites", "Pricing", "Group", "Advert", "Messages", "Filters" }
+
+function UI.BuildSetup(p)
+  UI.syncs = {}
+  UI.setupNav, UI.setupPages = {}, {}
+  local nav = CreateFrame("Frame", nil, p, "BackdropTemplate")
+  nav:SetPoint("TOPLEFT")
+  nav:SetPoint("BOTTOMLEFT")
+  nav:SetWidth(NAVW)
+  skin(nav, C.panel)
+  for i, name in ipairs(SETUP_PAGES) do
+    local b = Button(nav, name, NAVW - 8, 24)
+    b:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 28)
+    b.name = name
+    b:SetScript("OnClick", function() UI.SelectPage(i) end)
+    UI.setupNav[i] = b
+    local page = CreateFrame("Frame", nil, p)
+    page:SetPoint("TOPLEFT", NAVW + 12, 0)
+    page:SetPoint("BOTTOMRIGHT")
+    page:Hide()
+    UI.setupPages[i] = page
+  end
+  UI.BuildGeneral(UI.setupPages[1])
+  UI.BuildInvites(UI.setupPages[2])
+  UI.BuildPricing(UI.setupPages[3])
+  UI.BuildGroup(UI.setupPages[4])
+  UI.BuildAdvert(UI.setupPages[5])
+  UI.BuildMessages(UI.setupPages[6])
+  UI.BuildFilters(UI.setupPages[7])
+  UI.SelectPage(PP.db.setupPage or 1)
+end
+
+function UI.SelectPage(i)
+  if not UI.setupPages[i] then i = 1 end
+  PP.db.setupPage = i
+  for j, page in ipairs(UI.setupPages) do
+    page:SetShown(j == i)
+    local b = UI.setupNav[j]
+    b.baseColor = (j == i) and { 0.20, 0.25, 0.42, 1 } or C.btn
+    b:SetBackdropColor(unpack(b.baseColor))
+    b.label:SetText(j == i and col("text", b.name) or col("muted", b.name))
+  end
+  UI.RefreshSetup()
+end
+
+function UI.RefreshSetup()
+  if not UI.syncs then return end
+  for _, w in ipairs(UI.syncs) do w.Sync() end
+  local page = PP.db.setupPage or 1
+  if page == 5 then UI.RefreshAdvert()
+  elseif page == 6 then UI.RefreshMessages()
+  elseif page == 7 then UI.RefreshFilters()
+  end
+end
+UI.RefreshSettings = UI.RefreshSetup
+
+local COL2 = math.floor(CW / 2) + 6
+
+function UI.BuildGeneral(p)
+  local L = Layout(p, { 0, COL2 })
+  L.head(1, "Listen to")
+  L.check(1, "Say", "scanSay")
+  L.check(1, "Yell", "scanYell")
+  L.check(1, "Whispers", "scanWhisper")
+  L.check(1, "General (your zone)", "scanGeneral")
+  L.check(1, "Trade", "scanTrade")
+  L.check(1, "Other channels (LFG, world)", "scanOther")
+  L.gap(1)
+  L.head(1, "Feedback")
+  L.check(1, "Sound on invite", "sound")
+  L.check(1, "Flash taskbar on join", "flash")
+  L.check(1, "Open window on join", "openOnJoin")
+  L.check(1, "Hide auto whispers in chat", "hideAutoWhispers",
     "Keep PortalPro's automatic whispers out of your chat window. They still show in the Whispers tab.")
 
-  head(2, "Who to invite")
-  check(2, "Only riders in my city", "onlyMyCity",
-    "Skip requests that say they are in another city, like 'from UC to Org' while you stand in Org.")
-  check(2, "Ignore high-level mages", "ignoreMages",
-    "Skip mages at or above the level set under Numbers (they have their own portals). Their level is read from nameplate, target or mouseover; if unknown they are invited and removed on join if too high.")
-  check(2, "Whisper 'org pls' counts", "bareCityWhisper", "A short whisper naming a city counts as a request.")
-  check(2, "/say 'uc?' counts", "bareCitySay", "A short /say naming a city counts (for people walking up to you).")
-  check(2, "Pay before portal", "payFirst",
-    "With a price set, the portal button in the queue stays locked until they've paid in full.")
-  check(2, "Ban if they skip paying", "banSkippers",
-    "With a price set, anyone who takes the portal without trading anything is banned.")
-  check(2, "{cities} includes my city", "citiesIncludeHere",
-    "Off: whispers and the advert leave out the city you're standing in (in Org you'd say 'Undercity' not 'Orgrimmar or Undercity').")
-  check(2, "Cancel if they're elsewhere", "autoCancelWrongCity",
-    "If an invited customer says 'im in UC' and you're not there, whisper them and remove them.")
-  y[2] = y[2] - 4
-  place(2, add(Cycle(p, "Trade, no start city", "tradeUnknown",
-    { { "invite", "Invite" }, { "ask", "Ask first" }, { "skip", "Skip" } },
-    "Trade is shared by every capital, so 'wtb port org' there could come from any city. Invite: invite and say where you are. Ask first: whisper and wait for a yes. Skip: ignore.")), 22)
-  place(2, add(Cycle(p, "No city named", "noDestination",
-    { { "invite", "Invite & ask" }, { "skip", "Skip" } },
-    "'wtb port' without a city: invite and ask where to, or ignore.")), 22)
-  place(2, add(Cycle(p, "Offer below price", "lowball",
-    { { "ask", "I approve" }, { "skip", "Skip" }, { "accept", "Accept" } },
-    "'wtb port uc 30s' when you charge more. I approve: it waits in the queue with an Approve button. Skip: ignore. Accept: invite at their price.")), 26)
-  head(2, "Feedback")
-  check(2, "Sound on invite", "sound")
-  check(2, "Flash taskbar on join", "flash")
-  check(2, "Open window on join", "openOnJoin")
-  check(2, "/thank emote with thanks", "thankEmote", "Do the /thank emote at them when you send a thank-you.")
-
-  head(3, "Group & flow")
-  check(3, "Convert to raid when full", "convertToRaid")
-  check(3, "Whisper when they join", "whisperJoin")
-  check(3, "Whisper when portal is up", "whisperPortalUp")
-  check(3, "Whisper after a trade", "whisperThanks")
-  check(3, "Star on me", "markStar",
-    "Puts the star on you when a customer joins, and again whenever you click a portal or trade button.",
-    function() UI.dirty = true end)
-  check(3, "Flag for removal after", "kickAfterTravel",
-    "Once a customer has gone through the portal, their row turns red so you can remove them with one click. (The game doesn't let addons remove group members by themselves.)")
-  y[3] = y[3] - 8
-  head(3, "Numbers")
-  place(3, add(NumberBox(p, "Re-invite cooldown (s)", "cooldown", "Seconds before the same person is considered again.", 10, 3600)), 22)
-  place(3, add(NumberBox(p, "Max customers at once", "maxTickets", nil, 1, 39)), 22)
-  place(3, add(NumberBox(p, "Invite timeout (s)", "inviteTimeout", "Drop invites not accepted in this time.", 20, 600)), 22)
-  place(3, add(NumberBox(p, "AFK guard: unpaid in a row", "afkLeaves", nil, 1, 20)), 22)
-  place(3, add(NumberBox(p, "Warn below N runes", "minRunes", nil, 0, 200)), 22)
-  place(3, add(NumberBox(p, "Ignore mages from level", "mageMinLevel", "Mages this level or higher are skipped.", 1, 60)), 22)
-  place(3, add(NumberBox(p, "Price in silver (0 = tips)", "price",
-    "What a portal costs. 0 means tips only. 150 = 1g 50s.", 0, 99999, 100)), 22)
-  place(3, add(NumberBox(p, "Remove if unpaid after (s)", "payTimeout",
-    "With a price set: whisper a reminder halfway, then remove them if they still haven't traded. 0 = never.", 0, 900)), 22)
+  L.head(2, "Safety")
+  L.check(2, "Pause while I'm AFK", "pauseWhenAFK")
+  L.check(2, "Pause in instances", "pauseInInstance")
+  L.check(2, "Dry run (detect only)", "dryRun", "Log and show what it would do, but don't invite or whisper.")
+  L.check(2, "Start ON at login", "startOn")
+  L.check(2, "AFK guard", "afkGuard", "Turn off after several customers in a row leave without paying.")
+  L.widget(2, NumberBox(p, "  Unpaid in a row", "afkLeaves", "How many unpaid leaves in a row turn PortalPro off.", 1, 20))
+  L.gap(2)
+  L.head(2, "Supplies")
+  L.widget(2, NumberBox(p, "Warn below N runes", "minRunes", nil, 0, 200))
 
   local scaleLbl = font(p, "GameFontHighlightSmall")
   scaleLbl:SetPoint("BOTTOMLEFT", 0, 4)
@@ -1201,76 +1333,324 @@ function UI.BuildSettings(p)
   local mm = Check(p, "Minimap button", "showMinimap", nil, function(on) PP.db.minimap.hide = not on; UI.RefreshMinimap() end)
   mm:SetPoint("LEFT", plus, "RIGHT", 20, 0)
   mm.Sync = function() mm:SetChecked(not PP.db.minimap.hide) end
-  add(mm)
+  UI.syncs[#UI.syncs + 1] = mm
 end
 
-function UI.RefreshSettings()
-  for _, w in ipairs(UI.syncs) do w.Sync() end
+function UI.BuildInvites(p)
+  local L = Layout(p, { 0, COL2 })
+  L.head(1, "Who to invite")
+  L.check(1, "Only riders in my city", "onlyMyCity",
+    "Skip requests that say they are in another city, like 'from UC to Org' while you stand in Org.")
+  L.check(1, "Cancel if they're elsewhere", "autoCancelWrongCity",
+    "If an invited customer says 'im in UC' and you're not there, whisper them and remove them.")
+  L.check(1, "Ignore high-level mages", "ignoreMages",
+    "Skip mages at or above the level below (they have their own portals). Their level is read from nameplate, target or mouseover; if unknown they are invited and flagged on join if too high.")
+  L.widget(1, NumberBox(p, "  From level", "mageMinLevel", "Mages this level or higher are skipped.", 1, 60))
+  L.check(1, "Whisper 'org pls' counts", "bareCityWhisper", "A short whisper naming a city counts as a request.")
+  L.check(1, "/say 'uc?' counts", "bareCitySay", "A short /say naming a city counts (for people walking up to you).")
+  L.check(1, "{cities} includes my city", "citiesIncludeHere",
+    "Off: whispers and the advert leave out the city you're standing in.")
+  L.gap(1)
+  L.head(1, "Invite keyword")
+  L.check(1, "Whispers need the keyword", "keywordRequired",
+    "On: a whisper only gets an invite when it has the keyword (\"inv\", \"inv uc\"). Other port whispers get told the keyword. Trade, General and /say requests don't need it.")
+  L.widget(1, TextBox(p, "  Keyword", "keyword", "The word people whisper you for an invite. The advert tells them what it is."))
+
+  L.head(2, "When it's unclear")
+  L.widget(2, Cycle(p, "Trade, no start city", "tradeUnknown",
+    { { "invite", "Invite" }, { "ask", "Ask first" }, { "skip", "Skip" } },
+    "Trade is shared by every capital, so 'wtb port org' there could come from any city. Invite: invite and say where you are. Ask first: whisper and wait for a yes. Skip: ignore.", 230), 24)
+  L.widget(2, Cycle(p, "No city named", "noDestination",
+    { { "invite", "Invite & ask" }, { "skip", "Skip" } },
+    "'wtb port' without a city: invite and ask where to, or ignore. With only one city on offer they're sent there without asking.", 230), 24)
+  L.gap(2)
+  L.head(2, "Limits")
+  L.widget(2, NumberBox(p, "Re-invite cooldown (s)", "cooldown", "Seconds before the same person is considered again.", 10, 3600))
+  L.widget(2, NumberBox(p, "Max customers at once", "maxTickets", nil, 1, 39))
+  L.widget(2, NumberBox(p, "Invite timeout (s)", "inviteTimeout", "Drop invites not accepted in this time.", 20, 600))
 end
 
--- ------------------------------------------------------------------ messages
-local MSG_ROWS = {
-  { "join", "When they join the group" },
-  { "askDest", "Joined without naming a city" },
-  { "askWhere", "Trade call: 'Ask first' whisper" },
-  { "portalUp", "Portal is up" },
-  { "thanks", "After a trade with gold" },
-  { "noTip", "After a trade without gold" },
-  { "cantDo", "Wants a city you can't do" },
-  { "wrongCity", "Turns out to be in another city" },
-  { "ad", "Advert (Advertise button, /pp ad)" },
-  { "joinPaid", "Join, with a price set" },
-  { "payReminder", "Hasn't paid yet (halfway)" },
-  { "noPay", "Removed for not paying" },
-  { "underpaid", "Paid less than the price" },
-  { "paidFull", "Paid in full" },
-  { "deal", "You changed their price" },
-  { "declineOffer", "Declined their offer" },
-}
-function UI.BuildMessages(p)
-  local hint = font(p, "GameFontHighlightSmall")
-  hint:SetPoint("TOPLEFT")
-  hint:SetText(col("muted", "Placeholders: ") .. col("accent", "{name} {city} {cities} {where} {price} {paid} {owed}") ..
-    col("muted", "   Enter saves. Empty = don't send."))
-  UI.msgBoxes = {}
-  for i, m in ipairs(MSG_ROWS) do
-    local y = -20 - (i - 1) * 21
-    local l = font(p, "GameFontHighlightSmall")
-    l:SetPoint("TOPLEFT", 0, y - 3)
-    l:SetWidth(176)
-    l:SetWordWrap(false)
-    l:SetText(col("text", m[2]))
-    local e = CreateFrame("EditBox", nil, p, "BackdropTemplate")
-    skin(e, C.panel)
-    e:SetPoint("TOPLEFT", 180, y)
-    e:SetSize(390, 19)
-    e:SetFontObject(ChatFontNormal)
-    e:SetTextInsets(6, 6, 0, 0)
-    e:SetAutoFocus(false)
-    e:SetMaxLetters(255)
-    local function save() PP.db.messages[m[1]] = e:GetText(); e:ClearFocus() end
-    e:SetScript("OnEnterPressed", save)
-    e:SetScript("OnEditFocusLost", save)
-    e:SetScript("OnEscapePressed", function(self) self:SetText(PP.db.messages[m[1]] or ""); self:ClearFocus() end)
-    local prev = Button(p, "Preview", 58, 18)
-    prev:SetPoint("LEFT", e, "RIGHT", 6, 0)
-    prev:SetScript("OnClick", function()
-      local fake = { author = "Thrall-Hellscream", dest = PP.MyPortals()[1] or "OG" }
-      PP.Print(col("muted", "preview: ") .. PP.Format(e:GetText(), fake))
-    end)
-    UI.msgBoxes[m[1]] = e
+function UI.BuildPricing(p)
+  local L = Layout(p, { 0, COL2 })
+  L.head(1, "Price")
+  L.widget(1, NumberBox(p, "Price in silver (0 = tips)", "price",
+    "What a portal costs. 0 means tips only. 150 = 1g 50s.", 0, 99999, 100))
+  L.check(1, "Pay before portal", "payFirst",
+    "The portal button in the queue stays locked until they've paid in full. The quick-cast buttons always work.")
+  L.check(1, "Ban if they skip paying", "banSkippers",
+    "Anyone who takes the portal without trading anything goes on the ban list.")
+  L.widget(1, NumberBox(p, "Remove if unpaid after (s)", "payTimeout",
+    "Whisper a reminder halfway, then flag them for removal if they still haven't traded. 0 = never.", 0, 900))
+  L.widget(1, Cycle(p, "Offer below price", "lowball",
+    { { "ask", "I approve" }, { "skip", "Skip" }, { "accept", "Accept" } },
+    "'wtb port uc 30s' when you charge more. I approve: it waits in the queue with an Approve button. Skip: ignore. Accept: invite at their price.", 230), 24)
+
+  L.head(2, "How it works")
+  L.note(2, "With a price set, the join whisper says the price and the queue shows what each customer owes.", 240, 40)
+  L.note(2, "Use a row's ... menu to accept less from one customer, make it free, or remind them to pay.", 240, 40)
+  L.note(2, "The payment whispers are under Messages > Payment. Empty one to stop sending it.", 240, 40)
+end
+
+function UI.BuildGroup(p)
+  local L = Layout(p, { 0, COL2 })
+  L.head(1, "Group")
+  L.widget(1, Cycle(p, "One at a time", "oneAtATime",
+    { { "off", "Off" }, { "line", "Line up" }, { "skip", "Skip" } },
+    "For customers who don't like strangers hopping on their portal. While someone is being served (invited, or in the group and not through yet): Line up: new requests wait their turn, get a whisper with their place, and are invited automatically when you're free. Skip: new requests are ignored. Off: invite everyone.", 230), 24)
+  L.widget(1, NumberBox(p, "  Drop from line after (s)", "waitTimeout",
+    "Someone who has waited in line this long is dropped.", 60, 3600))
+  L.gap(1, 4)
+  L.check(1, "Convert to raid when full", "convertToRaid")
+  L.check(1, "Star on me", "markStar",
+    "Puts the star on you when a customer joins, and again whenever you click a portal or trade button.",
+    function() UI.dirty = true end)
+  L.check(1, "Flag for removal after", "kickAfterTravel",
+    "Once a customer has gone through the portal, their row turns red so you can remove them with one click. (The game doesn't let addons remove group members by themselves.)")
+  L.gap(1)
+  L.head(1, "Whispers")
+  L.check(1, "When they join", "whisperJoin")
+  L.check(1, "When the portal is up", "whisperPortalUp")
+  L.check(1, "After a trade", "whisperThanks")
+  L.check(1, "/thank emote with thanks", "thankEmote", "Do the /thank emote at them when you send a thank-you.")
+end
+
+-- ------------------------------------------------------------------ advert page
+function UI.BuildAdvert(p)
+  local h = Heading(p, "Advert")
+  h:SetPoint("TOPLEFT")
+  local d = font(p, "GameFontHighlightSmall")
+  d:SetPoint("TOPLEFT", 0, -18)
+  d:SetText(col("muted", "Posted to Trade with the Advertise button in the queue, or /pp ad."))
+
+  local box = Editor(p, CW, 54, function() UI.RefreshAdvertPreview() end)
+  box:SetPoint("TOPLEFT", 0, -36)
+  UI.adBox = box
+  local e = box.edit
+  local function save()
+    PP.db.messages.ad = (e:GetText() or ""):gsub("%s+$", "")
+    e:ClearFocus()
+    UI.RefreshAdvert()
   end
-  local reset = Button(p, "Reset all", 70, 16)
-  reset:SetPoint("TOPRIGHT", 0, 1)
-  reset:SetScript("OnClick", function()
-    for k, v in pairs(PP.DEFAULT_MESSAGES) do PP.db.messages[k] = v end
-    UI.RefreshMessages()
+  e:SetScript("OnEnterPressed", save)
+  e:SetScript("OnEditFocusLost", save)
+
+  local ph = font(p, "GameFontNormal")
+  ph:SetPoint("TOPLEFT", 0, -110)
+  ph:SetText(col("accent", "Trade will see"))
+  local pv = CreateFrame("Frame", nil, p, "BackdropTemplate")
+  pv:SetPoint("TOPLEFT", 0, -128)
+  pv:SetSize(CW, 44)
+  skin(pv, C.row)
+  UI.adPreview = font(pv, "GameFontHighlightSmall")
+  UI.adPreview:SetPoint("TOPLEFT", 8, -6)
+  UI.adPreview:SetWidth(CW - 16)
+
+  local smart = Button(p, "Use smart advert", 130, 22)
+  smart:SetPoint("TOPLEFT", 0, -182)
+  smart.tip = { "Use smart advert", "An advert that follows your setup: one city or several, tips or a price, and your invite keyword." }
+  smart:SetScript("OnClick", function()
+    PP.db.messages.ad = PP.DEFAULT_MESSAGES.ad
+    e:ClearFocus()
+    UI.RefreshAdvert()
   end)
+  local post = Button(p, "Post to Trade now", 130, 22)
+  post:SetPoint("LEFT", smart, "RIGHT", 8, 0)
+  post:SetScript("OnClick", function() PP.Advertise(); UI.RefreshAdvert() end)
+  UI.adState = font(p, "GameFontHighlightSmall")
+  UI.adState:SetPoint("LEFT", post, "RIGHT", 10, 0)
+
+  local chips = Chips(p, CW, function(text) e:Insert(text); e:SetFocus() end)
+  chips:SetPoint("TOPLEFT", 0, -216)
+
+  UI.adInfo = font(p, "GameFontHighlightSmall")
+  UI.adInfo:SetPoint("BOTTOMLEFT", 0, 4)
+  UI.adInfo:SetWidth(CW)
 end
 
-function UI.RefreshMessages()
-  for k, e in pairs(UI.msgBoxes) do
-    if not e:HasFocus() then e:SetText(PP.db.messages[k] or ""); e:SetCursorPosition(0) end
+function UI.RefreshAdvertPreview()
+  if not UI.adBox then return end
+  UI.adPreview:SetText(col("text", PP.Format(UI.adBox.edit:GetText() or "")))
+end
+
+function UI.RefreshAdvert()
+  if not UI.adBox then return end
+  local e = UI.adBox.edit
+  if not e:HasFocus() then e:SetText(PP.db.messages.ad or ""); e:SetCursorPosition(0) end
+  UI.RefreshAdvertPreview()
+  local smart = PP.db.messages.ad == PP.DEFAULT_MESSAGES.ad
+  local last = PP.lastAd and ("posted " .. PP.Ago(PP.lastAd) .. " ago") or "not posted yet"
+  UI.adState:SetText(col(smart and "good" or "muted", smart and "Smart advert" or "Custom advert") .. col("muted", ", " .. last))
+  local price = PP.db.price or 0
+  UI.adInfo:SetText(col("muted", "Price: ") .. col("text", price > 0 and PP.MoneyPlain(price) or "tips") ..
+    col("muted", "  (Pricing)     Keyword: ") ..
+    col("text", PP.KeywordOn() and ('"' .. PP.db.keyword .. '"') or "off") ..
+    col("muted", "  (Invites)     Offering: ") .. col("text", PP.CityList(PP.OfferedPortals())))
+end
+
+-- ------------------------------------------------------------------ messages page
+-- { key, short name, when it is sent }
+local MSG_GROUPS = {
+  { "Joining", {
+    { "join", "Joins the group", "Sent when they join the group (no price set)." },
+    { "joinPaid", "Joins, price set", "Sent when they join and you charge a price." },
+    { "askDest", "Joined, no city", "They joined without saying where to. Not sent when you only offer one city." },
+    { "askWhere", "Ask first (Trade)", "A Trade call that doesn't say where they are, with 'Trade, no start city' on Ask first. They reply yes to get invited." },
+    { "needKeyword", "No keyword", "A port whisper without the invite keyword. Empty it to ignore those quietly." },
+    { "waitTurn", "In line", "One at a time is on Line up and you're busy. {line} is their place in line." },
+  } },
+  { "Portal", {
+    { "portalUp", "Portal is up", "Sent when you cast their portal." },
+    { "cantDo", "City you can't do", "They want a city you have no portal for." },
+    { "wrongCity", "In another city", "An invited customer turns out to be in another city and is removed." },
+  } },
+  { "Payment", {
+    { "payReminder", "Reminder", "Halfway through 'Remove if unpaid after' if they haven't paid." },
+    { "underpaid", "Paid too little", "They traded less than the price." },
+    { "paidFull", "Paid in full", "They've paid, and the portal button unlocks." },
+    { "noPay", "Removed, no pay", "They never paid and are flagged for removal." },
+    { "deal", "Price changed", "You set a different price for them from the queue's ... menu." },
+    { "declineOffer", "Offer declined", "You declined their lower offer." },
+  } },
+  { "After", {
+    { "thanks", "Thanks (tip)", "After a trade with gold." },
+    { "noTip", "No tip", "After a trade without gold." },
+  } },
+}
+
+function UI.BuildMessages(p)
+  local LISTW = 150
+  local list = CreateFrame("Frame", nil, p, "BackdropTemplate")
+  list:SetPoint("TOPLEFT")
+  list:SetPoint("BOTTOMLEFT", 0, 24)
+  list:SetWidth(LISTW)
+  skin(list, C.panel)
+  UI.msgItems = {}
+  local y = -4
+  for _, g in ipairs(MSG_GROUPS) do
+    local gh = font(list, "GameFontHighlightSmall")
+    gh:SetPoint("TOPLEFT", 6, y - 2)
+    gh:SetText(col("accent", g[1]))
+    y = y - 15
+    for _, m in ipairs(g[2]) do
+      local b = CreateFrame("Button", nil, list, "BackdropTemplate")
+      b:SetSize(LISTW - 8, 15)
+      b:SetPoint("TOPLEFT", 4, y)
+      skin(b, C.panel, { 0, 0, 0, 0 })
+      b.label = font(b, "GameFontHighlightSmall")
+      b.label:SetPoint("LEFT", 10, 0)
+      b.m = m
+      b:SetScript("OnClick", function() UI.SelectMessage(m[1]) end)
+      b:SetScript("OnEnter", function(self) self:SetBackdropColor(unpack(C.btnHi)) end)
+      b:SetScript("OnLeave", function(self) self:SetBackdropColor(unpack(self.on and C.rowHi or C.panel)) end)
+      UI.msgItems[#UI.msgItems + 1] = b
+      y = y - 15
+    end
+  end
+  local reset = Button(p, "Reset all", LISTW, 20)
+  reset:SetPoint("BOTTOMLEFT")
+  reset.tip = { "Reset all messages", "Put every whisper and the advert back to PortalPro's wording." }
+  reset:SetScript("OnClick", function()
+    StaticPopupDialogs.PORTALPRO_RESET_MESSAGES = StaticPopupDialogs.PORTALPRO_RESET_MESSAGES or {
+      text = "Put every PortalPro whisper and the advert back to the default wording?", button1 = YES, button2 = NO,
+      OnAccept = function()
+        for k, v in pairs(PP.DEFAULT_MESSAGES) do PP.db.messages[k] = v end
+        UI.RefreshMessages(true)
+      end,
+      timeout = 0, whileDead = true, hideOnEscape = true,
+    }
+    StaticPopup_Show("PORTALPRO_RESET_MESSAGES")
+  end)
+
+  local x, w = LISTW + 10, CW - LISTW - 10
+  UI.msgTitle = font(p, "GameFontNormal")
+  UI.msgTitle:SetPoint("TOPLEFT", x, 0)
+  UI.msgDesc = font(p, "GameFontHighlightSmall")
+  UI.msgDesc:SetPoint("TOPLEFT", x, -17)
+  UI.msgDesc:SetWidth(w)
+  UI.msgDesc:SetHeight(26)
+  UI.msgDesc:SetJustifyV("TOP")
+
+  local box = Editor(p, w, 66, function() UI.RefreshMessagePreview() end)
+  box:SetPoint("TOPLEFT", x, -46)
+  UI.msgBox = box
+  local e = box.edit
+  local function save()
+    if UI.msgKey then PP.db.messages[UI.msgKey] = (e:GetText() or ""):gsub("%s+$", "") end
+    e:ClearFocus()
+    UI.RefreshMessages()
+  end
+  e:SetScript("OnEnterPressed", save)
+  e:SetScript("OnEditFocusLost", save)
+
+  local ph = font(p, "GameFontNormal")
+  ph:SetPoint("TOPLEFT", x, -130)
+  ph:SetText(col("accent", "They'll see"))
+  local pv = CreateFrame("Frame", nil, p, "BackdropTemplate")
+  pv:SetPoint("TOPLEFT", x, -148)
+  pv:SetSize(w, 44)
+  skin(pv, C.row)
+  UI.msgPreview = font(pv, "GameFontHighlightSmall")
+  UI.msgPreview:SetPoint("TOPLEFT", 8, -6)
+  UI.msgPreview:SetWidth(w - 16)
+
+  local chips = Chips(p, w, function(text) e:Insert(text); e:SetFocus() end)
+  chips:SetPoint("TOPLEFT", x, -202)
+
+  local def = Button(p, "Default", 70, 22)
+  def:SetPoint("BOTTOMRIGHT")
+  def.tip = { "Default", "Put this message back to PortalPro's wording." }
+  def:SetScript("OnClick", function()
+    if UI.msgKey then PP.db.messages[UI.msgKey] = PP.DEFAULT_MESSAGES[UI.msgKey] end
+    e:ClearFocus(); UI.RefreshMessages(true)
+  end)
+  local off = Button(p, "Don't send", 80, 22)
+  off:SetPoint("RIGHT", def, "LEFT", -6, 0)
+  off.tip = { "Don't send", "Empty this message so it's never sent." }
+  off:SetScript("OnClick", function()
+    if UI.msgKey then PP.db.messages[UI.msgKey] = "" end
+    e:ClearFocus(); UI.RefreshMessages(true)
+  end)
+  local hint = font(p, "GameFontHighlightSmall")
+  hint:SetPoint("BOTTOMLEFT", x, 6)
+  hint:SetText(col("muted", "Enter or click away to save."))
+
+  UI.msgKey = UI.msgKey or "join"
+end
+
+local function messageInfo(key)
+  for _, g in ipairs(MSG_GROUPS) do
+    for _, m in ipairs(g[2]) do if m[1] == key then return m end end
+  end
+end
+
+function UI.SelectMessage(key)
+  local e = UI.msgBox.edit
+  if e:HasFocus() and UI.msgKey then PP.db.messages[UI.msgKey] = e:GetText() or ""; e:ClearFocus() end
+  UI.msgKey = key
+  UI.RefreshMessages(true)
+end
+
+function UI.RefreshMessagePreview()
+  if not UI.msgBox then return end
+  local text = UI.msgBox.edit:GetText() or ""
+  UI.msgPreview:SetText(text == "" and col("muted", "Not sent.") or col("text", PP.Format(text, previewTicket())))
+end
+
+function UI.RefreshMessages(force)
+  if not UI.msgBox then return end
+  local key = UI.msgKey or "join"
+  local m = messageInfo(key) or { key, key, "" }
+  UI.msgTitle:SetText(col("text", m[2]))
+  UI.msgDesc:SetText(col("muted", m[3]))
+  local e = UI.msgBox.edit
+  if force or not e:HasFocus() then e:SetText(PP.db.messages[key] or ""); e:SetCursorPosition(0) end
+  UI.RefreshMessagePreview()
+  for _, b in ipairs(UI.msgItems) do
+    b.on = (b.m[1] == key)
+    b:SetBackdropColor(unpack(b.on and C.rowHi or C.panel))
+    local empty = (PP.db.messages[b.m[1]] or "") == ""
+    local name = empty and (b.m[2] .. " (off)") or b.m[2]
+    b.label:SetText(col(b.on and "text" or (empty and "muted" or "text"), name))
   end
 end
 
@@ -1285,28 +1665,30 @@ local function linesOf(text)
 end
 
 function UI.BuildFilters(p)
-  local bw, bh = (W - 20 - 10) / 2, 128
+  local bw, bh = (CW - 10) / 2, 118
   local function boxAt(x, y, title, help)
     local h = Heading(p, title)
     h:SetPoint("TOPLEFT", x, y)
     local hl = font(p, "GameFontHighlightSmall")
     hl:SetPoint("TOPLEFT", x, y - 15)
+    hl:SetWidth(bw)
+    hl:SetWordWrap(false)
     hl:SetText(col("muted", help))
     local b = MultiBox(p, bw, bh)
     b:SetPoint("TOPLEFT", x, y - 30)
     return b.edit
   end
-  UI.fTrig = boxAt(0, 0, "Always a request", "One phrase per line, e.g. 'need a ride to uc'")
-  UI.fBlock = boxAt(bw + 10, 0, "Never invite if it says", "One word per line, e.g. 'free', 'summon'")
-  UI.fAlias = boxAt(0, -168, "Extra city nicknames", "City code: words.  OG UC TB SW IF DN  e.g. 'UC: ucity'")
-  UI.fBan = boxAt(bw + 10, -168, "Banned players", "One name per line, optional ' - reason'")
+  UI.fTrig = boxAt(0, 0, "Always a request", "A phrase per line: 'need a ride to uc'")
+  UI.fBlock = boxAt(bw + 10, 0, "Never invite if it says", "A word per line: 'free', 'summon'")
+  UI.fAlias = boxAt(0, -156, "Extra city nicknames", "'UC: ucity, under'  (OG UC TB SW IF DN)")
+  UI.fBan = boxAt(bw + 10, -156, "Banned players", "A name per line, then ' - reason'")
 
   local save = Button(p, "Save filters", 100, 22)
   save:SetPoint("BOTTOMRIGHT")
   save:SetScript("OnClick", function() UI.SaveFilters() end)
   local note = font(p, "GameFontHighlightSmall")
   note:SetPoint("BOTTOMLEFT", 0, 6)
-  note:SetText(col("muted", "Test any message with ") .. col("accent", "/pp test wtb port uc to org"))
+  note:SetText(col("muted", "Test a message with ") .. col("accent", "/pp test wtb port uc to org"))
 end
 
 function UI.SaveFilters()
@@ -1446,9 +1828,7 @@ function PP.RefreshUI()
   elseif tab == 2 then UI.RefreshWhispers()
   elseif tab == 3 then UI.RefreshActivity()
   elseif tab == 4 then UI.RefreshStats()
-  elseif tab == 5 then UI.RefreshSettings()
-  elseif tab == 6 then UI.RefreshMessages()
-  elseif tab == 7 then UI.RefreshFilters()
+  elseif tab == 5 then UI.RefreshSetup()
   end
   -- unread whispers on the tab
   local unread = PP.Unread()

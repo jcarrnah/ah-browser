@@ -18,7 +18,7 @@ PP.DEFAULT_MESSAGES = {
   portalUp = "{city} portal is up, click it!",
   thanks = "Thanks for the tip, safe travels!",
   noTip = "Safe travels!",
-  ad = "WTS portals to {cities}! I'm at {where}, whisper me your city.",
+  ad = "WTS {portals}, {pricing}! I'm at {where}, {ask}.",
   joinPaid = "Hi {name}! Portal to {city} is {price}. Open a trade with me and I'll cast it right away. I'm at {where}.",
   payReminder = "Still waiting on {owed} for the {city} portal. Open a trade with me when you're ready.",
   noPay = "No payment, so I'm removing you from the group. Whisper me if you still want a portal.",
@@ -26,6 +26,8 @@ PP.DEFAULT_MESSAGES = {
   paidFull = "Payment received, opening your {city} portal now!",
   deal = "Deal, {price} for the {city} portal. Open a trade with me when you're ready.",
   declineOffer = "Sorry {name}, portals are {price}. Whisper me if that works for you!",
+  needKeyword = "Hi {name}! Whisper me \"{keyword}\" for an invite.",
+  waitTurn = "Hi {name}! I'm porting someone right now, you're #{line} in line. I'll invite you as soon as they're through.",
 }
 
 local DEFAULTS = {
@@ -37,11 +39,15 @@ local DEFAULTS = {
   noDestination = "invite", -- no city named: invite (and ask on join) | skip
   bareCityWhisper = true,   -- a whisper of just "org pls" counts
   bareCitySay = false,      -- a /say of just "uc?" counts
+  keyword = "inv",          -- whisper this to get an invite
+  keywordRequired = true,   -- whispers without the keyword don't get invited
   ignoreMages = true, mageMinLevel = 40,
   cooldown = 120,
   autoCancelWrongCity = true,
   -- group
   convertToRaid = true, maxTickets = 8, inviteTimeout = 90,
+  oneAtATime = "off",       -- one customer at a time: off | line (wait their turn) | skip (ignore while busy)
+  waitTimeout = 600,        -- drop someone who has waited in line this long (s)
   -- after the invite
   whisperJoin = true, whisperPortalUp = true, whisperThanks = true,
   -- price: 0 = tips only
@@ -342,14 +348,26 @@ end
 
 function PP.Format(text, t, extra)
   text = text or ""
+  local offered = PP.OfferedPortals()
   local repl = {
     name = t and PP.First(t.author) or "",
     city = t and t.dest and PP.CityName(t.dest) or "your city",
     cities = PP.CityList(PP.OfferedPortals()),
     where = PP.Where(),
+    -- advert helpers that read right for one city or several, tips or a price
+    portals = (#offered == 1 and "portal to " or "portals to ") .. PP.CityList(offered),
+    pricing = (PP.db.price or 0) > 0
+      and (PP.MoneyPlain(PP.db.price) .. (#offered > 1 and " each" or ""))
+      or "tips welcome",
+    keyword = PP.db.keyword or "",
+    ask = PP.KeywordOn()
+      and (#offered == 1 and ('whisper "' .. PP.db.keyword .. '" for an invite')
+        or ('whisper "' .. PP.db.keyword .. '" and your city'))
+      or (#offered == 1 and "whisper me for an invite" or "whisper me your city"),
     price = PP.Price(t) > 0 and PP.MoneyPlain(PP.Price(t)) or "free",
     paid = PP.MoneyPlain(t and t.paid or 0),
     owed = PP.MoneyPlain(t and PP.Owed(t) or 0),
+    line = tostring(t and PP.LinePos(t) or 1),
   }
   if extra then for k, v in pairs(extra) do repl[k] = v end end
   return (text:gsub("{(%a+)}", function(k) return repl[k] or ("{" .. k .. "}") end))
@@ -497,6 +515,51 @@ function PP.NewTicket(d)
   return t
 end
 
+-- One at a time: the customer being served right now (invited, or in the group and not yet gone).
+function PP.Busy(except)
+  for _, t in ipairs(PP.tickets) do
+    if t ~= except and (t.state == "invited" or (t.state == "joined" and not t.travelled and not t.removeFlag)) then
+      return t
+    end
+  end
+end
+
+function PP.OneAtATime() return PP.db.oneAtATime == "line" or PP.db.oneAtATime == "skip" end
+
+-- their place in line (1 = next)
+function PP.LinePos(t)
+  local n = 0
+  for _, x in ipairs(PP.tickets) do
+    if x.state == "waiting" then n = n + 1; if x == t then return n end end
+  end
+end
+
+-- Invite now, or put them in line when someone else is being served.
+function PP.InviteOrWait(t)
+  if PP.OneAtATime() and PP.Busy(t) then
+    t.state, t.waitAt = "waiting", time()
+    PP.Whisper(t, "waitTurn", { line = tostring(PP.LinePos(t) or 1) })
+    return "wait"
+  end
+  PP.Invite(t)
+  return "invite"
+end
+
+-- the next one in line, once nobody is being served
+function PP.NextInLine()
+  if not PP.OneAtATime() or PP.Busy() or not PP.enabled or PP.Paused() then return end
+  for _, t in ipairs(PP.tickets) do
+    if t.state == "waiting" then
+      if PP.RoomForOne() then
+        PP.Invite(t)
+        PP.AddLog({ verdict = "invite", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
+          reason = "their turn (waited " .. PP.Ago(t.waitAt) .. ")" })
+      end
+      return
+    end
+  end
+end
+
 function PP.Invite(t)
   if PP.db.dryRun then
     PP.Print("|cff888888(dry run) would invite " .. PP.Display(t.author) .. "|r")
@@ -512,7 +575,7 @@ function PP.Close(t, outcome)
   for i, x in ipairs(PP.tickets) do
     if x == t then table.remove(PP.tickets, i) break end
   end
-  if t.state ~= "asking" and t.state ~= "invited" or outcome == "paid" then
+  if t.state ~= "asking" and t.state ~= "invited" and t.state ~= "waiting" or outcome == "paid" then
     table.insert(PP.db.history, 1, { t = time(), name = PP.Display(t.author), class = t.class, dest = t.dest,
       from = t.from, paid = t.paid or 0, outcome = outcome })
     while #PP.db.history > 300 do table.remove(PP.db.history) end
@@ -629,6 +692,11 @@ function PP.Decide(req, src, class, author, guid)
     return { act = "skip", reason = "no city named" }
   end
   if #PP.MyPortals() == 0 then return { act = "skip", reason = "you know no portals" } end
+  if not dest then
+    -- only one place you can send them: no need to ask where to
+    local offered = PP.OfferedPortals()
+    if #offered == 1 and offered[1] ~= here then dest = offered[1] end
+  end
   if PP.db.onlyMyCity then
     if not req.from and wide then
       if PP.db.tradeUnknown == "skip" then
@@ -714,7 +782,7 @@ function PP.FollowUp(t, msg)
       if o >= (PP.db.price or 0) then
         t.state, t.offer = "invited", nil
         local ok = PP.RoomForOne()
-        if ok then PP.Invite(t) end
+        if ok then PP.InviteOrWait(t) end
       end
       PP.Refresh()
     end
@@ -726,8 +794,9 @@ function PP.FollowUp(t, msg)
       or clean:find("%f[%w]yeah?%f[%W]") or clean:find("%f[%w]ok%f[%W]") or clean:find("%f[%w]y%f[%W]") then
       local ok, why = PP.RoomForOne()
       if not ok then PP.AddLog({ verdict = "skip", name = t.author, msg = msg, reason = why }) return end
-      PP.Invite(t)
-      PP.AddLog({ verdict = "invite", name = t.author, msg = msg, reason = "confirmed they're here", dest = t.dest, class = t.class })
+      local how = PP.InviteOrWait(t)
+      PP.AddLog({ verdict = how == "wait" and "wait" or "invite", name = t.author, msg = msg, dest = t.dest, class = t.class,
+        reason = "confirmed they're here" .. (how == "wait" and ", in line" or "") })
     elseif origin and origin ~= here then
       PP.AddLog({ verdict = "skip", name = t.author, msg = msg, reason = "said they're in " .. PP.CityName(origin) })
       PP.Close(t, "wrongcity")
@@ -755,6 +824,18 @@ function PP.FollowUp(t, msg)
   PP.Refresh()
 end
 
+-- the invite keyword: whispers need it when keywordRequired is on
+function PP.KeywordOn()
+  return PP.db.keywordRequired and type(PP.db.keyword) == "string" and PP.db.keyword ~= ""
+end
+
+function PP.HasKeyword(msg)
+  local k = PP.db.keyword
+  if type(k) ~= "string" or k == "" or type(msg) ~= "string" then return false end
+  local clean = P.Clean(msg)
+  return clean ~= nil and P.Has(clean, { k:lower() }) ~= nil
+end
+
 function PP.OnChat(event, msg, author, zoneChannelID, guid)
   msg, author, guid = readable(msg), readable(author), readable(guid)
   if not msg or not author then return end
@@ -773,12 +854,27 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
     bareCity = (src == "whisper" and PP.db.bareCityWhisper) or (src == "say" and PP.db.bareCitySay),
     block = PP.db.block, triggers = PP.db.triggers,
   }
+  local hasKey = opts.whisper and PP.HasKeyword(msg)
+  if hasKey then
+    -- the keyword alone ("inv") is a request; "inv org" also names the city
+    opts.triggers = { PP.db.keyword }
+    for _, w in ipairs(PP.db.triggers or {}) do opts.triggers[#opts.triggers + 1] = w end
+  end
   local req = P.Request(msg, opts)
   if not req then return end
 
   local key = PP.Key(author)
   local last = PP.cooldown[key]
   if last and time() - last < (PP.db.cooldown or 120) then return end
+
+  if opts.whisper and not hasKey and PP.KeywordOn() then
+    -- a port whisper without the keyword: tell them the keyword, don't invite
+    PP.cooldown[key] = time()
+    PP.AddLog({ verdict = "skip", name = author, msg = msg, guid = guid, source = src, class = classOf(guid),
+      reason = "whisper without the keyword '" .. PP.db.keyword .. "', told them" })
+    PP.Whisper({ author = author }, "needKeyword")
+    return
+  end
 
   local class = classOf(guid)
   local d = PP.Decide(req, src, class, author, guid)
@@ -788,6 +884,13 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
   if d.act == "skip" then
     entry.verdict = "skip"
     PP.cooldown[key] = time() -- don't log the same person every message
+    PP.AddLog(entry)
+    return
+  end
+  local busy = PP.db.oneAtATime == "skip" and PP.Busy()
+  if busy then
+    -- not cooled down: they can ask again once you're free
+    entry.verdict, entry.reason = "skip", "one at a time, busy with " .. PP.Display(busy.author)
     PP.AddLog(entry)
     return
   end
@@ -811,8 +914,10 @@ function PP.OnChat(event, msg, author, zoneChannelID, guid)
   elseif d.act == "ask" then
     PP.Whisper(tk, "askWhere")
     entry.verdict = "ask"
+  elseif PP.InviteOrWait(tk) == "wait" then
+    entry.verdict = "wait"
+    entry.reason = "in line #" .. (PP.LinePos(tk) or 1) .. ", busy with " .. PP.Display(PP.Busy(tk).author)
   else
-    PP.Invite(tk)
     entry.verdict = PP.db.dryRun and "dry" or "invite"
   end
   PP.AddLog(entry)
@@ -823,9 +928,9 @@ function PP.ApproveOffer(t)
   local ok, why = PP.RoomForOne()
   if not ok then PP.Print("Can't invite: " .. why) return end
   t.price = t.offer
-  PP.Invite(t)
-  PP.AddLog({ verdict = "invite", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
-    reason = "offer of " .. PP.MoneyPlain(t.offer or 0) .. " approved" })
+  local how = PP.InviteOrWait(t)
+  PP.AddLog({ verdict = how == "wait" and "wait" or "invite", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
+    reason = "offer of " .. PP.MoneyPlain(t.offer or 0) .. " approved" .. (how == "wait" and ", in line" or "") })
   PP.Refresh()
 end
 
@@ -913,6 +1018,10 @@ local function tick()
       PP.Close(t, "noanswer")
     elseif t.state == "offer" and now - t.invitedAt > 300 then
       PP.Close(t, "noanswer")
+    elseif t.state == "waiting" and now - (t.waitAt or now) > (PP.db.waitTimeout or 600) then
+      PP.AddLog({ verdict = "skip", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
+        reason = "waited too long in line" })
+      PP.Close(t, "noanswer")
     elseif t.state == "joined" then
       local u = PP.UnitFor(t)
       local dist = u and distance(u)
@@ -956,6 +1065,7 @@ local function tick()
   for k, untilT in pairs(PP.active) do
     if GetTime() >= untilT then PP.active[k] = nil end
   end
+  PP.NextInLine()
   if PP.TickUI then PP.TickUI() end
 end
 
@@ -1195,6 +1305,10 @@ f:SetScript("OnEvent", function(_, event, ...)
     PortalProDB = PortalProDB or {}
     PortalProChar = PortalProChar or {}
     copyDefaults(PortalProDB, DEFAULTS)
+    -- the old fixed advert becomes the smart one (a custom advert is left alone)
+    if PortalProDB.messages and PortalProDB.messages.ad == "WTS portals to {cities}! I'm at {where}, whisper me your city." then
+      PortalProDB.messages.ad = nil
+    end
     copyDefaults(PortalProDB.messages, PP.DEFAULT_MESSAGES)
     PP.db, PP.char = PortalProDB, PortalProChar
     PP.db.starBlocked = PP.db.starBlocked or PP.db.autoStarBlocked
