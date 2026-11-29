@@ -62,6 +62,13 @@ local cases = {
   { "can someone port me to org pls", {}, "OG", nil },
   { "wtb port to uc will tip", {}, "UC", nil },
   { "anyone porting to uc?", {}, "UC", nil },
+  { "im in UC heading to org who ever needs a port", {}, "-", nil },
+  { "in org, whoever needs a port to uc pst", {}, "-", nil },
+  { "anyone need a port to org?", {}, "-", nil },
+  { "if anyone needs a port to TB, in org now", {}, "-", nil },
+  { "who wants a port to uc", {}, "-", nil },
+  { "anyone have a port to uc? need one", {}, "UC", nil },
+  { "need a port to org pls anyone?", {}, "OG", nil },
   -- whispers and bare cities
   { "org pls", { whisper = true, bareCity = true }, "OG", nil },
   { "uc?", { whisper = true, bareCity = true }, "UC", nil },

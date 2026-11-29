@@ -24,6 +24,7 @@ PP.DEFAULT_MESSAGES = {
   noPay = "No payment, so I'm removing you from the group. Whisper me if you still want a portal.",
   underpaid = "Got {paid}, thanks! The {city} portal is {price}, so {owed} to go.",
   paidFull = "Payment received, opening your {city} portal now!",
+  deal = "Deal, {price} for the {city} portal. Open a trade with me when you're ready.",
 }
 
 local DEFAULTS = {
@@ -44,6 +45,7 @@ local DEFAULTS = {
   whisperJoin = true, whisperPortalUp = true, whisperThanks = true,
   -- price: 0 = tips only
   citiesIncludeHere = false,
+  thankEmote = true,
   price = 0, payFirst = true, payTimeout = 180, banSkippers = true,
   markStar = true, kickAfterTravel = true,
   -- safety
@@ -130,6 +132,7 @@ PP.SendChat = sendChat
 
 function PP.Whisper(t, which, extra)
   local text = PP.Format(PP.db.messages[which] or PP.DEFAULT_MESSAGES[which], t, extra)
+  if text == "" then return end -- emptied on the Messages tab: don't send it
   if PP.db.dryRun then PP.Print("|cff888888(dry run) would whisper " .. PP.Display(t.author) .. ":|r " .. text) return end
   sendChat(text, "WHISPER", t.author)
 end
@@ -266,8 +269,14 @@ function PP.Runes()
 end
 
 -- copper still owed by a customer (0 when there is no price or it is paid)
+-- the price for one customer: a deal you made with them (t.price), else the normal price
+function PP.Price(t)
+  if t and t.price then return t.price end
+  return PP.db.price or 0
+end
+
 function PP.Owed(t)
-  local price = PP.db.price or 0
+  local price = PP.Price(t)
   if price <= 0 then return 0 end
   return math.max(0, price - (t.paid or 0))
 end
@@ -277,7 +286,54 @@ function PP.Locked(t)
   return PP.db.payFirst and PP.Owed(t) > 0
 end
 
-function PP.JoinMessage() return (PP.db.price or 0) > 0 and "joinPaid" or "join" end
+function PP.JoinMessage(t) return PP.Price(t) > 0 and "joinPaid" or "join" end
+
+-- "40s", "1g 20s", "1.5g", "2g", "40" (plain number = silver) -> copper, or nil
+function PP.ParseMoney(s)
+  if type(s) ~= "string" then return nil end
+  s = s:lower():gsub("%s+", "")
+  if s == "" then return nil end
+  if s:match("^%d+%.?%d*$") then return math.floor(tonumber(s) * 100 + 0.5) end
+  local total, any = 0, false
+  local unit = { g = 10000, s = 100, c = 1 }
+  for num, u in s:gmatch("(%d+%.?%d*)([gsc])") do
+    any = true
+    total = total + tonumber(num) * unit[u]
+  end
+  if not any or s:gsub("%d+%.?%d*[gsc]", "") ~= "" then return nil end
+  return math.floor(total + 0.5)
+end
+
+-- Make a deal with one customer: charge them `copper` instead of the normal price.
+function PP.SetPrice(t, copper)
+  t.price = copper
+  t.payStart, t.reminded = time(), nil
+  if t.removeOutcome == "nopay" then t.removeFlag, t.removeOutcome = nil, nil end -- they're paying after all
+  PP.AddLog({ verdict = "invite", name = t.author, class = t.class, dest = t.dest,
+    reason = "price set to " .. PP.MoneyPlain(copper) .. " for them" })
+  if t.state == "joined" then
+    if PP.Owed(t) == 0 then
+      PP.Whisper(t, (t.paid or 0) > 0 and "paidFull" or "deal")
+    else
+      PP.Whisper(t, "deal")
+    end
+  end
+  PP.Refresh()
+end
+
+-- back to the normal price for this customer
+function PP.ClearPrice(t)
+  t.price = nil
+  PP.Refresh()
+end
+
+function PP.Thank(t)
+  PP.Whisper(t, "thanks")
+  t.thanked = true
+  local emote = (C_ChatInfo and C_ChatInfo.PerformEmote) or DoEmote
+  local u = PP.UnitFor(t)
+  if emote and u and PP.db.thankEmote then pcall(emote, "THANK", u) end
+end
 
 function PP.Format(text, t, extra)
   text = text or ""
@@ -286,7 +342,7 @@ function PP.Format(text, t, extra)
     city = t and t.dest and PP.CityName(t.dest) or "your city",
     cities = PP.CityList(PP.OfferedPortals()),
     where = PP.Where(),
-    price = PP.MoneyPlain(PP.db.price or 0),
+    price = PP.Price(t) > 0 and PP.MoneyPlain(PP.Price(t)) or "free",
     paid = PP.MoneyPlain(t and t.paid or 0),
     owed = PP.MoneyPlain(t and PP.Owed(t) or 0),
   }
@@ -399,9 +455,9 @@ function PP.RoomForOne()
   if not canInvite() then return false, "you are not the group leader" end
   local n, max = groupSize()
   if n >= max then
-    if max == 5 and PP.db.convertToRaid then
+    if max == 5 and PP.db.convertToRaid and not PP.db.raidBlocked then
       local convert = (C_PartyInfo and C_PartyInfo.ConvertToRaid) or ConvertToRaid
-      if convert and pcall(convert) then return true end
+      if convert and PP.Try("raid", convert) then return true end
     end
     return false, "group is full"
   end
@@ -413,13 +469,16 @@ local function inviteUnit(author)
   f(author)
 end
 
-local function uninvite(t)
-  local u = PP.UnitFor(t)
-  if not u then return end
-  local f = (C_PartyInfo and C_PartyInfo.UninviteUnit) or UninviteUnit
-  if f then pcall(f, u) end
+-- Forever protects UninviteUnit: addon code can't remove group members (ADDON_BLOCKED).
+-- So we only flag the customer; the queue's secure "x" button removes them on your click.
+-- reason: shown in the queue. outcome: how the ticket is recorded when they leave.
+local function flagRemove(t, reason, outcome)
+  if t.removeFlag then return end
+  t.removeFlag, t.removeOutcome = reason or "remove", outcome
+  PP.Print(PP.Display(t.author) .. ": " .. (reason or "remove") .. ". Click the red |cffff6b6bx|r in the queue to remove them.")
+  PP.Refresh()
 end
-PP.Uninvite = uninvite
+PP.FlagRemove = flagRemove
 
 -- ------------------------------------------------------------------ tickets
 function PP.NewTicket(d)
@@ -460,17 +519,21 @@ function PP.Close(t, outcome)
   PP.Refresh()
 end
 
-function PP.Cancel(t, whisperWhich)
+-- Drop a customer. In the group: flag for removal (see flagRemove). Otherwise: close now.
+function PP.Cancel(t, whisperWhich, reason, outcome)
   if whisperWhich then PP.Whisper(t, whisperWhich) end
-  if t.state == "joined" then uninvite(t) end
-  PP.Close(t, "cancelled")
+  if t.state == "joined" and PP.UnitFor(t) then
+    flagRemove(t, reason or "removed", outcome or "cancelled")
+  else
+    PP.Close(t, outcome or "cancelled")
+  end
 end
 
 function PP.SetDest(t, key)
   t.dest = key
   if t.state == "joined" then
     t.payStart = t.payStart or time()
-    if PP.db.whisperJoin then PP.Whisper(t, PP.JoinMessage()) end
+    if PP.db.whisperJoin then PP.Whisper(t, PP.JoinMessage(t)) end
   end
   PP.Refresh()
 end
@@ -602,7 +665,7 @@ function PP.FollowUp(t, msg)
     end
   elseif origin and here and origin ~= here and PP.db.autoCancelWrongCity then
     PP.AddLog({ verdict = "skip", name = t.author, msg = msg, reason = "turned out to be in " .. PP.CityName(origin) })
-    PP.Cancel(t, "wrongCity")
+    PP.Cancel(t, "wrongCity", "in another city", "wrongcity")
     return
   end
   -- a destination in the reply
@@ -613,7 +676,7 @@ function PP.FollowUp(t, msg)
       PP.SetDest(t, d)
     elseif not t.dest then
       PP.AddLog({ verdict = "skip", name = t.author, msg = msg, reason = "wants " .. PP.CityName(d) .. ", you don't have that portal" })
-      if PP.db.autoCancelWrongCity then PP.Cancel(t, "cantDo") end
+      if PP.db.autoCancelWrongCity then PP.Cancel(t, "cantDo", "wants a city you can't do", "cancelled") end
     end
   end
   PP.Refresh()
@@ -709,18 +772,20 @@ function PP.OnRoster()
       local lvl = readable(UnitLevel(u))
       if PP.db.ignoreMages and t.class == "MAGE" and lvl and lvl >= (PP.db.mageMinLevel or 40) then
         PP.AddLog({ verdict = "skip", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
-          reason = "joined: level " .. lvl .. " mage, removed" })
-        uninvite(t)
-        PP.Close(t, "mage")
-        return PP.OnRoster()
+          reason = "joined: level " .. lvl .. " mage" })
+        flagRemove(t, "level " .. lvl .. " mage", "mage")
+      else
+        if PP.db.flash and FlashClientIcon then FlashClientIcon() end
+        PP.AutoStar()
+        if t.dest then t.payStart = time() end
+        if PP.db.whisperJoin then PP.Whisper(t, t.dest and PP.JoinMessage(t) or "askDest") end
       end
-      if PP.db.flash and FlashClientIcon then FlashClientIcon() end
-      if t.dest then t.payStart = time() end
-      if PP.db.whisperJoin then PP.Whisper(t, t.dest and PP.JoinMessage() or "askDest") end
       if PP.OnJoin then PP.OnJoin(t) end
     elseif not u and (t.state == "joined") then
       if (t.paid or 0) > 0 then
         PP.Close(t, "paid")
+      elseif t.removeOutcome then
+        PP.Close(t, t.removeOutcome)
       else
         PP.Close(t, t.travelled and "unpaid" or "left")
         PP.CountUnpaid()
@@ -766,22 +831,24 @@ local function tick()
       end
       -- price set, nothing paid: remind halfway, remove at the timeout
       local limit = PP.db.payTimeout or 0
-      if limit > 0 and t.payStart and not t.travelled and PP.Owed(t) > 0 and (t.paid or 0) == 0 then
+      if limit > 0 and t.payStart and not t.travelled and not t.removeFlag and PP.Owed(t) > 0 and (t.paid or 0) == 0 then
         local waited = now - t.payStart
         if waited >= limit / 2 and not t.reminded then
           t.reminded = true
           PP.Whisper(t, "payReminder")
         elseif waited >= limit then
           PP.AddLog({ verdict = "skip", name = t.author, msg = t.msg, class = t.class, dest = t.dest,
-            reason = "didn't pay within " .. limit .. "s, removed" })
+            reason = "didn't pay within " .. limit .. "s" })
           PP.Whisper(t, "noPay")
-          uninvite(t)
-          PP.Close(t, "nopay")
+          flagRemove(t, "didn't pay", "nopay")
         end
       end
-      if t.travelled and PP.db.kickAfterTravel and now - (t.travelledAt or now) >= 4 and not t.kicked then
-        t.kicked = true
-        uninvite(t)
+      -- went through after paying: say thanks once (tips are thanked at the trade already)
+      if t.travelled and (t.paid or 0) > 0 and not t.thanked and PP.db.whisperThanks then
+        PP.Thank(t)
+      end
+      if t.travelled and PP.db.kickAfterTravel and now - (t.travelledAt or now) >= 4 then
+        flagRemove(t, "took the portal")
       end
     end
   end
@@ -789,6 +856,58 @@ local function tick()
     if GetTime() >= untilT then PP.active[k] = nil end
   end
   if PP.TickUI then PP.TickUI() end
+end
+
+-- ------------------------------------------------------------------ star
+-- Put the star raid marker on me when a customer joins (like ThicPortals did).
+-- If this client protects SetRaidTarget, the game reports ADDON_ACTION_BLOCKED once;
+-- we remember that and leave the star to the secure buttons (portal, trade, star).
+-- Calls the game may block. The block report names the function "UNKNOWN()" on this
+-- client, so we remember what we were doing instead, and give that thing up for good.
+local TRY_TEXT = {
+  star = "place raid markers, so the star goes on when you click a portal, trade or star button in the queue",
+  raid = "turn the group into a raid, so a full party of 5 stops new invites. Convert to raid yourself to take more",
+}
+function PP.Try(what, fn, ...)
+  PP.doing, PP.doingAt, PP.lastTry = what, GetTime(), what
+  local ok = pcall(fn, ...)
+  PP.doing = nil
+  return ok and not PP.db[what .. "Blocked"]
+end
+
+local function giveUp(what)
+  local key = what .. "Blocked"
+  if PP.db[key] then return end
+  PP.db[key] = true
+  PP.Print("This client doesn't let addons " .. (TRY_TEXT[what] or what) .. ".")
+end
+PP.GiveUp = giveUp
+
+function PP.AutoStar()
+  if not PP.db.markStar or PP.db.starBlocked or not SetRaidTarget then return end
+  if not (IsInGroup and IsInGroup()) then return end
+  if GetRaidTargetIndex and readable(GetRaidTargetIndex("player")) == 1 then return end
+  PP.Try("star", SetRaidTarget, "player", 1)
+  -- belt and braces: if the star isn't there a moment later, it was refused
+  if C_Timer and C_Timer.After and GetRaidTargetIndex then
+    C_Timer.After(1.5, function()
+      if IsInGroup() and not PP.db.starBlocked and readable(GetRaidTargetIndex("player")) ~= 1 then giveUp("star") end
+    end)
+  end
+end
+
+function PP.OnBlocked(addon, fn)
+  if addon ~= ADDON then return end
+  local what = PP.doing
+  if not what and PP.lastTry and GetTime() - (PP.doingAt or 0) < 1 then what = PP.lastTry end
+  if not what and type(fn) == "string" then
+    if fn:find("SetRaidTarget") then what = "star" elseif fn:find("ConvertToRaid") then what = "raid" end
+  end
+  if what then
+    giveUp(what)
+  else
+    PP.Print("The game blocked an action (" .. tostring(fn) .. "). Please send a screenshot of the error.")
+  end
 end
 
 -- ------------------------------------------------------------------ portals cast
@@ -869,12 +988,13 @@ function PP.OnTradeComplete()
       end
     end
   end
-  local price = PP.db.price or 0
+  local price = PP.Price(t)
   if price > 0 and money > 0 and not t.closed and not t.travelled then
     -- paying for the portal: confirm, or say what's missing
     PP.Whisper(t, PP.Owed(t) > 0 and "underpaid" or "paidFull")
   elseif PP.db.whisperThanks then
     PP.Whisper(t, money > 0 and "thanks" or "noTip")
+    if money > 0 then t.thanked = true end
   end
   PP.Refresh()
 end
@@ -976,6 +1096,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     copyDefaults(PortalProDB, DEFAULTS)
     copyDefaults(PortalProDB.messages, PP.DEFAULT_MESSAGES)
     PP.db, PP.char = PortalProDB, PortalProChar
+    PP.db.starBlocked = PP.db.starBlocked or PP.db.autoStarBlocked
     -- 1.0.x shipped a 90s payment timeout; move untouched settings to the longer default
     if not PP.db.payTimeoutV2 then
       if PP.db.payTimeout == 90 then PP.db.payTimeout = 180 end
@@ -988,6 +1109,7 @@ f:SetScript("OnEvent", function(_, event, ...)
     for _, e in ipairs(CHAT) do f:RegisterEvent(e) end
     for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "TRADE_SHOW", "TRADE_MONEY_CHANGED", "TRADE_ACCEPT_UPDATE",
       "UI_INFO_MESSAGE", "UNIT_SPELLCAST_SUCCEEDED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "CHAT_MSG_SYSTEM",
+      "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
       "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD" }) do
       f:RegisterEvent(e)
     end
@@ -1008,6 +1130,8 @@ f:SetScript("OnEvent", function(_, event, ...)
     PP.OnChat(event, msg, author, nil, guid)
   elseif event == "CHAT_MSG_SYSTEM" then
     PP.OnSystem((...))
+  elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+    PP.OnBlocked(...)
   elseif event == "GROUP_ROSTER_UPDATE" then
     PP.OnRoster()
   elseif event == "TRADE_SHOW" then

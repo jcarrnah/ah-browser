@@ -6,6 +6,7 @@ local scripts = {}          -- frame -> { event = fn }
 local function stub(kind)
   local o = { _kind = kind, _shown = true, _text = "", _attr = {}, _scripts = {} }
   return setmetatable(o, { __index = function(t, k)
+    if not k:match("^%u") then return nil end -- only methods (Capitalised) exist on real frames
     local fn = function(self, ...) return nil end
     if k == "SetScript" then fn = function(self, ev, f) self._scripts[ev] = f end
     elseif k == "HookScript" then fn = function(self, ev, f) self._scripts[ev] = self._scripts[ev] or f end
@@ -81,7 +82,8 @@ C_ChatInfo = { SendChatMessage = function(msg, kind, _, target)
 end }
 C_PartyInfo = {
   InviteUnit = function(name) table.insert(world.invites, name) end,
-  UninviteUnit = function(unit) table.insert(world.kicks, unit) end,
+  -- protected on Forever: an addon calling it is blocked
+  UninviteUnit = function() error("ADDON_ACTION_BLOCKED: UninviteUnit") end,
   ConvertToRaid = function() world.raid = true end,
 }
 UnitName = function(u)
@@ -115,6 +117,16 @@ UnitIsGroupLeader = function() return true end
 GetNumGroupMembers = function() return #world.party > 0 and #world.party + 1 or 0 end
 GetNumSubgroupMembers = function() return #world.party end
 GetTargetTradeMoney = function() return world.tradeMoney end
+world.stars = 0
+SetRaidTarget = function(unit, i)
+  if world.starProtected then
+    -- the real client reports the block as UNKNOWN() during the call
+    PP.frame._scripts.OnEvent(PP.frame, "ADDON_ACTION_BLOCKED", "PortalPro", "UNKNOWN()")
+    return
+  end
+  if unit == "player" and i == 1 then world.stars = world.stars + 1; world.starred = true end
+end
+GetRaidTargetIndex = function(unit) return (unit == "player" and world.starred) and 1 or nil end
 world.levels = {}  -- guid -> level, visible on a nameplate
 C_NamePlate = { GetNamePlates = function()
   local t = {}
@@ -213,7 +225,7 @@ local realTime = time
 time = function() return realTime() + 10 end
 world.tick()
 time = realTime
-check("kicked after travel", #world.kicks == 1)
+check("flagged for removal after travel", PP.tickets[1].removeFlag == "took the portal")
 table.remove(world.party, 1)
 fire("GROUP_ROSTER_UPDATE")
 check("ticket closed", #PP.tickets == 0)
@@ -225,10 +237,11 @@ check("say invited", world.invites[#world.invites] == "Carl-Stone")
 world.party[1] = { name = "Carl", guid = "G-carl", class = "ROGUE" }
 fire("GROUP_ROSTER_UPDATE")
 whisper("oh wait im in tb", "Carl-Stone", "G-carl")
-check("wrong city cancelled", #PP.tickets == 0)
+check("wrong city flagged", PP.tickets[1] and PP.tickets[1].removeOutcome == "wrongcity")
 check("wrong city whisper", world.whispers[#world.whispers].msg:find("can't reach") ~= nil)
-check("wrong city kick", #world.kicks == 2)
 world.party = {}
+fire("GROUP_ROSTER_UPDATE")
+check("wrong city closed once removed", #PP.tickets == 0 and PP.db.history[1].outcome == "wrongcity")
 
 -- 10. either city: uc or org, I'm in Org -> UC
 trade("wtb port uc or org", "Dina-Moss", "G-dina")
@@ -251,10 +264,18 @@ PP.Cancel(PP.tickets[1])
 world.classByGuid["G-far"] = "MAGE"
 trade("wtb port to uc", "Far-Arc", "G-far")
 check("unknown-level mage invited", PP.tickets[1] and PP.tickets[1].author == "Far-Arc")
-local kicksBefore = #world.kicks
+local wBefore = #world.whispers
 world.party[1] = { name = "Far", guid = "G-far", class = "MAGE", level = 60 }
 fire("GROUP_ROSTER_UPDATE")
-check("60 mage removed on join", #PP.tickets == 0 and #world.kicks == kicksBefore + 1)
+check("60 mage flagged on join", PP.tickets[1] and PP.tickets[1].removeOutcome == "mage")
+check("60 mage gets no join whisper", #world.whispers == wBefore)
+-- the secure x button: macro removes them, PostClick closes the ticket
+PP.UI.Toggle(true); PP.UI.Select(1)
+local kick = PP.UI.rows[1].kick
+check("x button runs /uninvite", kick._attr.type == "macro" and kick._attr.macrotext == "/uninvite Far-Arc")
+kick._scripts.PostClick(kick, "LeftButton", false)
+check("x click closes ticket", #PP.tickets == 0)
+PP.UI.Toggle(false)
 world.party = {}
 fire("GROUP_ROSTER_UPDATE")
 
@@ -274,7 +295,7 @@ check("join whisper after dest", world.whispers[#world.whispers].msg:find("Under
 -- asks for a city I can't do after having one: keep UC
 whisper("actually tb?", "Eve-Hill", "G-eve")
 check("keeps dest when asked for unknown", PP.tickets[1] and PP.tickets[1].dest == "UC")
-PP.Cancel(PP.tickets[1]); world.party = {}
+PP.Cancel(PP.tickets[1]); world.party = {}; fire("GROUP_ROSTER_UPDATE")
 
 -- 14. Trade 'ask first' mode
 PP.db.tradeUnknown = "ask"
@@ -351,11 +372,11 @@ time = function() return realTime2() + 95 end
 world.tick()
 check("pay reminder", world.whispers[#world.whispers].msg:find("Still waiting") ~= nil)
 time = function() return realTime2() + 185 end
-local kb = #world.kicks
 world.tick()
 time = realTime2
-check("removed for not paying", #PP.tickets == 0 and #world.kicks == kb + 1 and world.whispers[#world.whispers].msg:find("No payment") ~= nil)
+check("flagged for not paying", PP.tickets[1] and PP.tickets[1].removeOutcome == "nopay" and world.whispers[#world.whispers].msg:find("No payment") ~= nil)
 world.party = {}; fire("GROUP_ROSTER_UPDATE")
+check("no-pay closed once removed", #PP.tickets == 0 and PP.db.history[1].outcome == "nopay")
 
 -- 18d. price: takes the portal without paying -> banned
 trade("wtb port uc", "Sly-Fox", "G-sly")
@@ -398,6 +419,90 @@ local n = #PP.tickets
 trade("wtb port sleeping bag uc", "Zed-Bag", "G-zed")
 check("live chat honours blocked words", #PP.tickets == n)
 PP.db.block = {}
+
+-- 19b. star goes on automatically when a customer joins, unless the game blocks it
+world.starred = false
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+for _, t in ipairs(PP.tickets) do PP.Close(t, "cancelled") end
+local s0 = world.stars
+trade("wtb port uc", "Mo-Star", "G-mo")
+world.party[1] = { name = "Mo", guid = "G-mo", class = "HUNTER" }
+fire("GROUP_ROSTER_UPDATE")
+check("star set on join", world.stars == s0 + 1)
+-- now the client protects it, and names it UNKNOWN()
+world.starred = false
+world.starProtected = true
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+PP.leavesUnpaid = 0
+if not PP.enabled then PP.SetEnabled(true) end
+trade("wtb port uc", "Pat-Star", "G-pat")
+world.party[1] = { name = "Pat", guid = "G-pat", class = "HUNTER" }
+fire("GROUP_ROSTER_UPDATE")
+check("block remembered even as UNKNOWN()", PP.db.starBlocked == true)
+world.starProtected = false
+world.starred = false
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+trade("wtb port uc", "Ned-Star", "G-nedstar")
+world.party[1] = { name = "Ned", guid = "G-nedstar", class = "HUNTER" }
+fire("GROUP_ROSTER_UPDATE")
+check("no more automatic star once blocked", world.stars == s0 + 1)
+PP.db.starBlocked = nil
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+PP.leavesUnpaid = 0
+if not PP.enabled then PP.SetEnabled(true) end
+
+-- 20. money parsing
+check("parse 40s", PP.ParseMoney("40s") == 4000)
+check("parse 1g 20s", PP.ParseMoney("1g 20s") == 12000)
+check("parse 1.5g", PP.ParseMoney("1.5g") == 15000)
+check("parse 40 = silver", PP.ParseMoney("40") == 4000)
+check("parse junk", PP.ParseMoney("lots") == nil and PP.ParseMoney("4x") == nil)
+
+-- 21. haggling: price 1g, they only want to pay 40s
+for _, t in ipairs(PP.tickets) do PP.Close(t, "cancelled") end
+PP.tickets = {}
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+PP.db.price = 10000
+trade("wtb port uc", "Kim-Low", "G-kim")
+world.party[1] = { name = "Kim", guid = "G-kim", class = "HUNTER" }
+fire("GROUP_ROSTER_UPDATE")
+local kim = PP.tickets[1]
+world.npc = { name = "Kim", guid = "G-kim" }
+fire("TRADE_SHOW"); world.tradeMoney = 4000; fire("TRADE_MONEY_CHANGED"); fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+check("40s of 1g: still locked", PP.Locked(kim) and PP.Owed(kim) == 6000)
+-- the "..." menu: find and click "Accept what they paid"
+PP.UI.Toggle(true); PP.UI.Select(1)
+local m = PP.UI.TicketMenu(PP.UI.rows[1].tell, kim)
+local accept
+for _, b in ipairs(m.items) do if b._shown and (b.label._text or ""):find("Accept what they paid") then accept = b end end
+check("menu has accept-what-they-paid", accept ~= nil and accept.fn ~= nil)
+accept._scripts.OnClick(accept)
+check("accepted 40s: unlocked", not PP.Locked(kim) and PP.Price(kim) == 4000)
+check("accepted 40s: paid-in-full whisper", world.whispers[#world.whispers].msg:find("Payment received") ~= nil)
+PP.Refresh()
+check("portal armed after deal", (PP.UI.rows[1].portal._attr.macrotext or ""):find("Portal: Undercity") ~= nil)
+-- they go through: automatic thank-you
+kim_party = world.party[1]; kim_party.x, kim_party.y = 3, 3
+world.tick(); kim_party.inst = 0; world.tick()
+check("thanked after paid trip", world.whispers[#world.whispers].msg:find("Thanks") ~= nil and kim.thanked)
+check("no ban for a deal", not PP.IsBanned("Kim-Low"))
+world.party = {}; fire("GROUP_ROSTER_UPDATE")
+
+-- 22. custom price before paying, and free
+trade("wtb port uc", "Lou-Cheap", "G-lou")
+world.party[1] = { name = "Lou", guid = "G-lou", class = "HUNTER" }
+fire("GROUP_ROSTER_UPDATE")
+local lou = PP.tickets[1]
+PP.SetPrice(lou, PP.ParseMoney("50s"))
+check("deal whisper says 50s", world.whispers[#world.whispers].msg:find("Deal, 50s") ~= nil)
+check("owes 50s", PP.Owed(lou) == 5000)
+PP.SetPrice(lou, 0)
+check("free: unlocked", not PP.Locked(lou))
+PP.ClearPrice(lou)
+check("back to normal", PP.Owed(lou) == 10000)
+local t1 = PP.UI.TicketMenu(PP.UI.rows[1].tell, lou)
+check("menu builds", t1 ~= nil)
+PP.db.price = 0
 
 print(("%d/%d checks passed"):format(total - fails, total))
 os.exit(fails == 0 and 0 or 1)

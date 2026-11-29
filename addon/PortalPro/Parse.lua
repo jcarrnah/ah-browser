@@ -47,6 +47,11 @@ local OFFER = {
   "%f[%w]i'?ll port%f[%W]", "%f[%w]i'?ll portal%f[%W]", "%f[%w]i'?ll tp%f[%W]", "%f[%w]i can port%f[%W]",
   "%f[%w]i can portal%f[%W]", "%f[%w]i port%f[%W]", "%f[%w]for free%f[%W]",
   "%f[%w]free port", "%f[%w]free tp%f[%W]", "%f[%w]in exchange%f[%W]", "%f[%w]in return%f[%W]",
+  -- asking who wants one: "im in UC heading to org who ever needs a port"
+  "%f[%w]who ?ever needs?%f[%W]", "%f[%w]who needs%f[%W]", "%f[%w]any ?one needs?%f[%W]",
+  "%f[%w]any1 needs?%f[%W]", "%f[%w]any ?body needs?%f[%W]", "%f[%w]if any ?one needs?%f[%W]",
+  "%f[%w]if any ?body needs?%f[%W]", "%f[%w]if you need%f[%W]", "%f[%w]if u need%f[%W]",
+  "%f[%w]anyone want a port", "%f[%w]anyone wants a port", "%f[%w]who wants a port", "%f[%w]taking customers%f[%W]",
 }
 -- conjured food and water: "LF 60 mage water in UC" wants a drink, not a ride
 local FOOD = { "water", "waters", "food", "foods", "conjured", "bread", "breads", "drink", "drinks", "refreshment",

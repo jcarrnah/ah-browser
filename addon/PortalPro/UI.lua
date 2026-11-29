@@ -344,8 +344,21 @@ function UI.BuildQueue(p)
   ad:SetScript("OnClick", function() PP.Advertise(); PP.Refresh() end)
   ad.tip = { "Post your advert in Trade", "Edit the text in Messages. Please don't spam: once every few minutes." }
   UI.adBtn = ad
+  -- raid markers are protected here: only a secure click can put the star on you
+  local star = Button(bar, "", 26, 24, "SecureActionButtonTemplate", "PortalProStar")
+  star:SetPoint("RIGHT", ad, "LEFT", -8, 0)
+  star:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+  star:SetAttribute("useOnKeyDown", false)
+  star:SetAttribute("type", "macro")
+  star:SetAttribute("macrotext", "/tm [@player] !1")
+  star.icon = star:CreateTexture(nil, "ARTWORK")
+  star.icon:SetPoint("TOPLEFT", 4, -4)
+  star.icon:SetPoint("BOTTOMRIGHT", -4, 4)
+  star.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+  star.tip = { "Star on me", "Puts the star raid marker on you (needs a group). The portal, quick-cast and trade buttons do this too." }
+  UI.starBtn = star
   UI.runes = font(bar, "GameFontHighlightSmall")
-  UI.runes:SetPoint("RIGHT", ad, "LEFT", -12, 0)
+  UI.runes:SetPoint("RIGHT", star, "LEFT", -12, 0)
   UI.runes:SetJustifyH("RIGHT")
 
   UI.rows = {}
@@ -389,26 +402,32 @@ function UI.BuildQueue(p)
     r.status:SetPoint("LEFT", r.dest, "RIGHT", 10, 0)
     r.status:SetWidth(80)
 
-    r.ban = Button(r, "Ban", 34, 22)
-    r.ban:SetPoint("RIGHT", -8, 0)
-    r.ban:SetScript("OnClick", function()
+    -- secure buttons: removing a group member is protected, so the click runs /uninvite itself
+    local function closeAfterClick()
       local t = r.ticket
       if not t then return end
-      PP.Ban(t.author, "from queue")
-      PP.Cancel(t)
+      local outcome = ((t.paid or 0) > 0 and "paid") or t.removeOutcome or (t.travelled and "unpaid") or "cancelled"
+      PP.Close(t, outcome)
+    end
+    r.ban = Button(r, "Ban", 34, 22, "SecureActionButtonTemplate", "PortalProBan" .. i)
+    r.ban:SetPoint("RIGHT", -8, 0)
+    r.ban:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+    r.ban:SetAttribute("useOnKeyDown", false)
+    r.ban:SetScript("PreClick", function(_, _, down)
+      if not down and r.ticket then PP.Ban(r.ticket.author, "from queue") end
     end)
+    r.ban:SetScript("PostClick", function(_, _, down) if not down then closeAfterClick() end end)
     r.ban.tip = { "Ban", "Never invite this player again and remove them." }
-    r.kick = Button(r, "x", 22, 22)
+    r.kick = Button(r, "x", 22, 22, "SecureActionButtonTemplate", "PortalProKick" .. i)
     r.kick:SetPoint("RIGHT", r.ban, "LEFT", -4, 0)
-    r.kick:SetScript("OnClick", function() if r.ticket then PP.Cancel(r.ticket) end end)
-    r.kick.tip = { "Remove", "Drop this customer (removes them from the group if they joined)." }
-    r.tell = Button(r, "W", 22, 22)
+    r.kick:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+    r.kick:SetAttribute("useOnKeyDown", false)
+    r.kick:SetScript("PostClick", function(_, _, down) if not down then closeAfterClick() end end)
+    r.kick.tip = { "Remove", "Drop this customer, and remove them from the group if they joined." }
+    r.tell = Button(r, "...", 22, 22)
     r.tell:SetPoint("RIGHT", r.kick, "LEFT", -4, 0)
-    r.tell:SetScript("OnClick", function()
-      local tell = ChatFrame_SendTell or (ChatFrameUtil and ChatFrameUtil.SendTell)
-      if r.ticket and tell then tell(r.ticket.author) end
-    end)
-    r.tell.tip = { "Whisper", "Open a whisper to this customer." }
+    r.tell:SetScript("OnClick", function(self) if r.ticket then UI.TicketMenu(self, r.ticket) end end)
+    r.tell.tip = { "Whisper & price", "Thank them, quick whispers, or change what you charge them." }
 
     r.trade = IconButton(r, 32, "SecureActionButtonTemplate", "PortalProTrade" .. i)
     r.trade:SetPoint("RIGHT", r.tell, "LEFT", -8, 0)
@@ -462,6 +481,111 @@ local function setPortal(b, key)
   b:SetEnabled(true)
 end
 
+-- ------------------------------------------------------------------ popup menu
+-- items: { text = , fn = , title = true (header), disabled = true }
+function UI.Menu(anchor, items)
+  local m = UI.menu
+  if not m then
+    m = CreateFrame("Frame", "PortalProMenu", UIParent, "BackdropTemplate")
+    skin(m, { 0.08, 0.085, 0.11, 0.98 }, C.accent)
+    m:SetFrameStrata("FULLSCREEN_DIALOG")
+    m:SetClampedToScreen(true)
+    m.items = {}
+    -- a click anywhere else closes the menu
+    m.catcher = CreateFrame("Button", nil, UIParent)
+    m.catcher:SetAllPoints(UIParent)
+    m.catcher:SetFrameStrata("FULLSCREEN")
+    m.catcher:RegisterForClicks("AnyUp")
+    m.catcher:SetScript("OnClick", function() m:Hide() end)
+    m.catcher:Hide()
+    m:SetScript("OnHide", function() m.catcher:Hide() end)
+    UI.menu = m
+  end
+  for _, b in ipairs(m.items) do b:Hide() end
+  local w = 230
+  for i, it in ipairs(items) do
+    local b = m.items[i]
+    if not b then
+      b = Button(m, "", w - 8, 20)
+      b.label:ClearAllPoints()
+      b.label:SetPoint("LEFT", 8, 0)
+      b:SetScript("OnClick", function(self)
+        m:Hide()
+        if self.fn then self.fn() end
+      end)
+      m.items[i] = b
+    end
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 21)
+    b.fn = (not it.title and not it.disabled) and it.fn or nil
+    b.label:SetText(it.title and col("accent", it.text) or (it.disabled and col("muted", it.text) or it.text))
+    b.baseColor = it.title and { 0.08, 0.085, 0.11, 0 } or C.btn
+    b:SetBackdropColor(unpack(b.baseColor))
+    b:SetEnabled(not it.title and not it.disabled)
+    if it.title then b:SetAlpha(1) end
+    b:Show()
+  end
+  m:SetSize(w, #items * 21 + 7)
+  m:ClearAllPoints()
+  m:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -2)
+  m.catcher:Show()
+  m:Show()
+  return m
+end
+
+StaticPopupDialogs = StaticPopupDialogs or {}
+StaticPopupDialogs.PORTALPRO_PRICE = {
+  text = "What to charge %s?\n(e.g. 40s, 1g 20s, 1.5g)",
+  button1 = ACCEPT or "Accept", button2 = CANCEL or "Cancel",
+  hasEditBox = true, maxLetters = 12,
+  OnShow = function(self)
+    local eb = self.editBox or self.EditBox or (self.GetEditBox and self:GetEditBox())
+    if eb then eb:SetText(""); eb:SetFocus() end
+  end,
+  OnAccept = function(self, t)
+    local eb = self.editBox or self.EditBox or (self.GetEditBox and self:GetEditBox())
+    local c = PP.ParseMoney(eb and eb:GetText())
+    if c and t then PP.SetPrice(t, c) else PP.Print("Couldn't read that amount. Try 40s or 1g 20s.") end
+  end,
+  EditBoxOnEnterPressed = function(self)
+    local p = self:GetParent()
+    StaticPopupDialogs.PORTALPRO_PRICE.OnAccept(p, p.data)
+    p:Hide()
+  end,
+  EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
+  timeout = 0, whileDead = true, hideOnEscape = true,
+}
+
+-- the "..." menu on a queue row
+function UI.TicketMenu(anchor, t)
+  local items = { { text = PP.Display(t.author), title = true } }
+  local function add(text, fn, disabled) items[#items + 1] = { text = text, fn = fn, disabled = disabled } end
+  add("Thank you", function() PP.Thank(t) end)
+  add("Portal is up", function() PP.Whisper(t, "portalUp") end, not t.dest)
+  add("Where I am / how it works", function() PP.Whisper(t, PP.JoinMessage(t)) end, not t.dest)
+  add("Remind them to pay", function() PP.Whisper(t, "payReminder") end, PP.Owed(t) == 0)
+  add("Open a whisper...", function()
+    local tell = ChatFrame_SendTell or (ChatFrameUtil and ChatFrameUtil.SendTell)
+    if tell then tell(t.author) end
+  end)
+  local price = PP.Price(t)
+  items[#items + 1] = { text = "Price: " .. (price > 0 and PP.MoneyPlain(price) or "free / tips") ..
+    ((t.paid or 0) > 0 and ("  (paid " .. PP.MoneyPlain(t.paid) .. ")") or "") .. (t.price and "  - deal" or ""), title = true }
+  local paid = t.paid or 0
+  add("Accept what they paid (" .. PP.MoneyPlain(paid) .. ")", function() PP.SetPrice(t, paid) end,
+    not (paid > 0 and PP.Owed(t) > 0))
+  local base = PP.db.price or 0
+  if base > 0 then
+    local function silver(c) return math.floor(c / 100 + 0.5) * 100 end
+    add("Charge 75% (" .. PP.MoneyPlain(silver(base * 0.75)) .. ")", function() PP.SetPrice(t, silver(base * 0.75)) end)
+    add("Charge half (" .. PP.MoneyPlain(silver(base * 0.5)) .. ")", function() PP.SetPrice(t, silver(base * 0.5)) end)
+  end
+  add("Custom price...", function() StaticPopup_Show("PORTALPRO_PRICE", PP.Display(t.author), nil, t) end)
+  add("Free this time", function() PP.SetPrice(t, 0) end, price == 0)
+  if t.price then add("Back to normal price (" .. PP.MoneyPlain(base) .. ")", function() PP.ClearPrice(t) end) end
+  return UI.Menu(anchor, items)
+end
+
 local STATUS = {
   asking = { "Asked where", "info" }, invited = { "Invited", "warn" }, joined = { "In group", "good" },
 }
@@ -496,13 +620,27 @@ function UI.RefreshQueue()
       local u = PP.UnitFor(t)
       if u then
         r.trade:SetAttribute("type", "macro")
-        r.trade:SetAttribute("macrotext", "/target [@" .. u .. "]\n/trade")
+        r.trade:SetAttribute("macrotext", (PP.db.markStar and "/tm [@player] !1\n" or "") ..
+          "/target [@" .. u .. "]\n/trade")
         r.trade:SetEnabled(true)
       else
         r.trade:SetAttribute("type", nil)
         r.trade:SetEnabled(false)
       end
       r.dest:SetEnabled(#mine > 0)
+      -- x and Ban run /uninvite through the secure click when the customer is in the group
+      for _, b in ipairs({ r.kick, r.ban }) do
+        if u then
+          b:SetAttribute("type", "macro")
+          b:SetAttribute("macrotext", "/uninvite " .. t.author)
+        else
+          b:SetAttribute("type", nil)
+          b:SetAttribute("macrotext", nil)
+        end
+      end
+      r.kick.baseColor = t.removeFlag and { 0.62, 0.16, 0.18, 1 } or nil
+      r.kick:SetBackdropColor(unpack(r.kick.baseColor or C.btn))
+      r:SetBackdropBorderColor(unpack(t.removeFlag and { 0.85, 0.25, 0.28, 1 } or C.border))
       r:Show()
     else
       r:Hide()
@@ -522,7 +660,8 @@ function UI.TickQueue()
       r.dest.label:SetText(t.dest and col("text", PP.CityName(t.dest)) or col("warn", "Choose city"))
       local s
       local owed = PP.Owed(t)
-      if owed > 0 and (t.paid or 0) > 0 then s = col("warn", "Paid " .. PP.MoneyPlain(t.paid) .. ", owes " .. PP.MoneyPlain(owed))
+      if t.removeFlag then s = col("bad", "Remove: click x") .. "\n" .. col("muted", t.removeFlag)
+      elseif owed > 0 and (t.paid or 0) > 0 then s = col("warn", "Paid " .. PP.MoneyPlain(t.paid) .. ", owes " .. PP.MoneyPlain(owed))
       elseif (t.paid or 0) > 0 then s = col("gold", "Paid " .. PP.MoneyPlain(t.paid))
       elseif t.travelled then s = col("bad", "Gone, unpaid")
       elseif owed > 0 and t.state == "joined" then s = col("warn", "Owes " .. PP.MoneyPlain(owed))
@@ -845,14 +984,18 @@ function UI.BuildSettings(p)
   check(2, "Sound on invite", "sound")
   check(2, "Flash taskbar on join", "flash")
   check(2, "Open window on join", "openOnJoin")
+  check(2, "/thank emote with thanks", "thankEmote", "Do the /thank emote at them when you send a thank-you.")
 
   head(3, "Group & flow")
   check(3, "Convert to raid when full", "convertToRaid")
   check(3, "Whisper when they join", "whisperJoin")
   check(3, "Whisper when portal is up", "whisperPortalUp")
   check(3, "Whisper after a trade", "whisperThanks")
-  check(3, "Star on me when casting", "markStar", nil, function() UI.dirty = true end)
-  check(3, "Kick after they take it", "kickAfterTravel", "Remove a customer from the group once they've gone through.")
+  check(3, "Star on me", "markStar",
+    "Puts the star on you when a customer joins, and again whenever you click a portal or trade button.",
+    function() UI.dirty = true end)
+  check(3, "Flag for removal after", "kickAfterTravel",
+    "Once a customer has gone through the portal, their row turns red so you can remove them with one click. (The game doesn't let addons remove group members by themselves.)")
   y[3] = y[3] - 8
   head(3, "Numbers")
   place(3, add(NumberBox(p, "Re-invite cooldown (s)", "cooldown", "Seconds before the same person is considered again.", 10, 3600)), 22)
@@ -906,15 +1049,16 @@ local MSG_ROWS = {
   { "noPay", "Removed for not paying" },
   { "underpaid", "Paid less than the price" },
   { "paidFull", "Paid in full" },
+  { "deal", "You changed their price" },
 }
 function UI.BuildMessages(p)
   local hint = font(p, "GameFontHighlightSmall")
   hint:SetPoint("TOPLEFT")
   hint:SetText(col("muted", "Placeholders: ") .. col("accent", "{name} {city} {cities} {where} {price} {paid} {owed}") ..
-    col("muted", "   Enter saves. Leave a box empty to send nothing."))
+    col("muted", "   Enter saves. Empty = don't send."))
   UI.msgBoxes = {}
   for i, m in ipairs(MSG_ROWS) do
-    local y = -20 - (i - 1) * 23
+    local y = -20 - (i - 1) * 22
     local l = font(p, "GameFontHighlightSmall")
     l:SetPoint("TOPLEFT", 0, y - 3)
     l:SetWidth(176)
@@ -940,8 +1084,8 @@ function UI.BuildMessages(p)
     end)
     UI.msgBoxes[m[1]] = e
   end
-  local reset = Button(p, "Reset all to defaults", 140, 20)
-  reset:SetPoint("BOTTOMRIGHT")
+  local reset = Button(p, "Reset all", 70, 16)
+  reset:SetPoint("TOPRIGHT", 0, 1)
   reset:SetScript("OnClick", function()
     for k, v in pairs(PP.DEFAULT_MESSAGES) do PP.db.messages[k] = v end
     UI.RefreshMessages()
