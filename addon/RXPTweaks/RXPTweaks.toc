@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: RXP Tweaks
+## Notes: Rewrites RestedXP's RXPTargeting macro: skips dead mobs, adds your own targets.
+## Author: jcarr
+## Version: 1.0.0
+## SavedVariables: RXPTweaksDB
+## OptionalDeps: RXPGuides
+
+RXPTweaks.lua

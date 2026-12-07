@@ -3,6 +3,8 @@
 - `addon/LetsGetRich/`: shares AH prices between your WoW accounts on every `/reload`, collects item names for the
   AH Browser site, and keeps graphics presets per character (`/gfx`). Replaces AHSnap (it no longer scans: Crafter's
   Journal and Auctionator do).
+- `addon/RXPTweaks/`: makes RestedXP's targeting macro skip corpses; `/rxpt add <name>` adds your own targets
+  (install with `install.ps1 -Name RXPTweaks`).
 - PortalPro has its own repo now: `..\portalpro`.
 - `tools/ahsnap.py` + `site/`: the AH Browser site, https://ah.clipp-y.com.
 
