@@ -1,0 +1,5 @@
+<Bindings>
+  <Binding name="LETSGETRICH_GXRESTART" header="LETSGETRICH" category="ADDONS">
+    LetsGetRich_ResetRenderer()
+  </Binding>
+</Bindings>

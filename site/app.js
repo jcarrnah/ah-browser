@@ -196,7 +196,14 @@ async function showItem(key) {
     stat("Available", `${(r.qty || 0).toLocaleString()} in ${r.auctions} auction${r.auctions === 1 ? "" : "s"}`),
     stat("Vendor sells for", money(r.vendor || null)),
   ].join("");
-  $("#i-listings").innerHTML = `<thead><tr><th class="num">Stack</th><th class="num">Each</th><th class="num">Buyout</th>
+  if (!r.listings.length) {
+    // Crafter's Journal keeps a price ladder only for some items; the summary above is all there is
+    $("#i-listings").innerHTML = '<tbody><tr><td class="muted">No price breakdown in this scan: see lowest and market above.</td></tr></tbody>';
+  } else if (r.listings[0].length === 2) {
+    // [unit price, quantity] steps of the price ladder
+    $("#i-listings").innerHTML = `<thead><tr><th class="num">Each</th><th class="num">Available</th></tr></thead><tbody>` +
+      r.listings.map(([each, q]) => `<tr><td class="num">${money(each)}</td><td class="num">${q.toLocaleString()}</td></tr>`).join("") + "</tbody>";
+  } else $("#i-listings").innerHTML = `<thead><tr><th class="num">Stack</th><th class="num">Each</th><th class="num">Buyout</th>
     <th class="num hide-s">Bid</th><th class="hide-s">Time left</th><th class="num">Auctions</th></tr></thead><tbody>` +
     r.listings.map(([buy, bid, stack, tl, n]) => `<tr><td class="num">${stack}</td>
       <td class="num">${buy ? money(buy / stack) : '<span class="muted">bid only</span>'}</td>

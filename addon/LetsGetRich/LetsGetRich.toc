@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: LetsGetRich
+## Notes: Shares AH prices between your accounts on /reload, collects item names for the AH Browser site, and graphics presets per character. /lgr, /gfx
+## Author: jcarr
+## Version: 2.0.0
+## Category: Auctions
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## SavedVariables: LetsGetRichDB
+## SavedVariablesPerCharacter: LetsGetRichCharDB
+## OptionalDeps: Auctionator, CraftersJournal, OneForAll
+## AddonCompartmentFunc: LetsGetRich_OnAddonCompartmentClick
+
+# Shared.lua is written by auctionator-sync after every merge (not in git); the addon works without it.
+Shared.lua
+Core.lua
+Share.lua
+Items.lua
+Graphics.lua
+GraphicsUI.lua

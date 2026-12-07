@@ -1,48 +1,54 @@
-# AH Browser
+# wow-lets-get-rich
 
-Browse the WoW Forever auction house from anywhere, as of your last scan, with price history.
+- `addon/LetsGetRich/`: shares AH prices between your WoW accounts on every `/reload`, collects item names for the
+  AH Browser site, and keeps graphics presets per character (`/gfx`). Replaces AHSnap (it no longer scans: Crafter's
+  Journal and Auctionator do).
+- PortalPro has its own repo now: `..\portalpro`.
+- `tools/ahsnap.py` + `site/`: the AH Browser site, https://ah.clipp-y.com.
 
-- `addon/AHSnap/`: the in-game addon. It takes a full auction house scan and saves it.
-- `tools/ahsnap.py`: turns the saved scans into the static site's data (`site/data/`). Python 3, standard library only.
-- `site/`: the website. Plain HTML/JS/CSS, no build step, so any static host serves it.
+Install with `powershell -ExecutionPolicy Bypass -File install.ps1` (a link from the game's AddOns folder to
+`addon\LetsGetRich`, so edits are live after `/reload`). Tests: `luajit tests/<name>_test.lua` from the addon's folder.
 
-## Taking a snapshot
+## LetsGetRich
 
-1. In game, open the auction house and click **Snapshot AH** (above the auction window, left of Crafter's Journal's buttons), or type `/ahsnap`.
-   It takes about a minute. The server allows one full scan per account every 15 minutes, and the button shows
-   the countdown. If Auctionator or Crafter's Journal does a full scan, AHSnap reads along and saves it too.
-2. `/reload` or log out. WoW only writes addon data to disk then.
-3. Double-click `publish.cmd`. It adds the new scan(s) to `site/data` and puts them online.
-   `preview.cmd` shows the site locally at http://localhost:8788 instead.
+**Shared AH prices.** `auctionator-sync` (its own repo, next to this one) merges Auctionator, Crafter's Journal and
+OneForAll's AH data across the accounts' saved files whenever one saves. A running client can't see that merge:
+`/reload` saves its in-memory copy over the merged file and loads it back. So the sync also writes
+`addon/LetsGetRich/Shared.lua` (recent data only, not in git), which `/reload` reads fresh, and the addon merges it in
+memory at load: Auctionator's prices (tooltips, and everything that asks Auctionator: Crafter's Journal, Disenchantry,
+ForeverRoutes, OneForAll's calculators), Crafter's Journal's scans, history and investment prices, and OneForAll's
+Cheap Upgrade scan. Scan on one account, `/reload` there, `/reload` the other: done. `/lgr` shows what the last load
+took.
 
-The addon keeps the last 5 scans per realm, so you can scan several times before publishing.
-`/ahsnap status` shows how many are waiting.
+**Item names for the site.** After login it looks up, a few per second, every item in the latest Crafter's Journal
+scan it hasn't seen, into `LetsGetRichDB.items`. `/lgr items` shows the count.
 
-## What the site shows
+**Graphics** (`/gfx`, or the AddOns compartment button): a preset per character (Max Quality, Balanced, Background
+Client, or Custom saved from your current settings) applied at login, so two clients sharing `Config.wtf` stop
+overwriting each other. White-out tests: Glow (`bloomEnable`, a hidden Forever switch that KelaGraphics turned on, the
+prime suspect), Sun shafts, SSAO. Render scale slider, DX12/DX11 (kept at login, applies after a restart), Reset
+renderer (`gxRestart`, also a key binding under AddOns) with a log of where it happened (`/gfx resets`). `/gfx dump`
+saves every CVar with its default to check names and ranges. KelaGraphics changes the same settings: keep it disabled.
 
-- Every item listed at the time of the scan: search, category, slot, rarity, level range, sorting.
-- **Lowest**: the cheapest buyout per item. **Market**: the per-item price 15% of the way into the stock, which skips a
-  few oddly cheap listings. **vs usual**: market price against its median over the last 14 days (needs 2+ earlier scans).
-  **Below usual** filters to items whose lowest price is at or under 80% of usual.
-- An item's page: its listings (stack, each, buyout, bid, time left) and a price history chart.
-- Icons and tooltips come from Wowhead's Classic database (`WOWHEAD` at the top of `site/app.js`). Items Wowhead
-  doesn't know still show, without an icon.
+## AH Browser site
 
-## Hosting
+1. Scan with Crafter's Journal (or Auctionator) as usual, then `/reload` or log out.
+2. auctionator-sync's watcher merges, then runs `python tools\ahsnap.py auto`: it adds the new scan to `site/data`
+   and deploys to Cloudflare. Nothing to click. (`publish.cmd` does it by hand; `preview.cmd` serves it locally at
+   http://localhost:8788.)
 
-The site is static files. The published `site/data` files are the price history too: each scan is appended to them,
-so the git repo is the archive.
+The watcher is set up with:
 
-**Live at https://ah.clipp-y.com**: a Cloudflare Worker serving `site/` (`wrangler.jsonc`, like clipstream-web).
-`publish.cmd` commits the new data, pushes it to GitHub (https://github.com/jcarrnah/ah-browser) and runs
-`wrangler deploy`. After changing the site itself, `python tools\ahsnap.py deploy`. Wrangler must be logged in
-(`npx wrangler login`) on the PC that publishes.
+    python ..\auctionator-sync\auctionator_sync.py --install --after "python \"<this repo>\tools\ahsnap.py\" auto"
 
-**Unraid** instead or as well: serve `site/` with any web server container (nginx, Caddy), from a clone of the repo
-that a User Scripts job keeps current with `git pull` (e.g. hourly), and expose it through the Cloudflare tunnel.
+What the site shows: every item in the latest scan with search, category, slot, rarity and level filters. **Lowest**:
+the cheapest unit price. **Market**: the price 15% into the stock (from Crafter's Journal's price ladder where it has
+one, else its median, else the lowest). **vs usual**: market against its median over the last 14 days. An item's page
+has the price ladder and a history chart. Icons and tooltips come from Wowhead's Classic database; items Wowhead doesn't
+know still show.
 
-## Setup on a PC
+`site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
+scans. Item details are kept in `site/data/items-meta.json`.
 
-1. `powershell -ExecutionPolicy Bypass -File install.ps1` links `addon\AHSnap` into the game's AddOns folder
-   (`-Wow "<path>\_forever_"` for another install). Enable AHSnap in the AddOns list.
-2. Install Python 3. If WoW isn't in `C:\BNET\World of Warcraft\_forever_`, set `AHSNAP_WOW` to the `_forever_` folder.
+**Hosting**: the `ah-browser` Cloudflare Worker serves `site/` at https://ah.clipp-y.com (`wrangler.jsonc`).
+`python tools\ahsnap.py deploy` after changing the site itself. Wrangler must be logged in (`npx wrangler login`).

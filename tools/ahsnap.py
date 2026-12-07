@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""AH Browser: turns AHSnap's saved scans into the static site in site/.
+"""AH Browser: turns Crafter's Journal's saved AH scans into the static site in site/.
 
     python tools/ahsnap.py              read new scans into site/data (same as "ingest")
     python tools/ahsnap.py serve        ingest, then preview the site at http://localhost:8788
-    python tools/ahsnap.py publish      ingest, commit site/data, push it to GitHub and deploy to ah.clipp-y.com
-    python tools/ahsnap.py deploy       deploy site/ as it is (after changing the site itself)
+    python tools/ahsnap.py publish      ingest and deploy to ah.clipp-y.com
+    python tools/ahsnap.py auto         ingest; deploy only if there was a new scan (auctionator-sync runs this)
+    python tools/ahsnap.py deploy       ingest and deploy (after changing the site itself)
     python tools/ahsnap.py --wow "D:\\Games\\World of Warcraft\\_forever_" ...   another install
 
 WoW writes addon data to disk only on /reload, logout or exit, so a scan shows up here after one
-of those. The published data files are the history: each new scan is appended to them, so keep
-the repo (or site/data) and nothing is lost. Standard library only.
+of those. site/data is the history (each new scan is appended to it; it isn't in git): keep that folder
+and nothing is lost. Standard library only.
 """
 
 import argparse
@@ -241,59 +242,157 @@ def median(xs):
 
 
 # ---------------------------------------------------------------- ingest
+#
+# Scans come from Crafter's Journal (CraftersJournalDB.scans, one per auction house, the latest of each account:
+# per item min/avg/median unit price, quantity, auctions, and for some items a price ladder). auctionator-sync's
+# watcher runs "auto" after every merge, so each new scan is picked up before the next one replaces it.
+# Old AHSnap scans (AHSnapDB, full listings) are still read, so their history stays.
+# Item names and details come from the LetsGetRich addon (LetsGetRichDB.items) and AHSnap's old ones.
 
-def find_saved(wow):
-    return sorted(glob.glob(os.path.join(wow, "WTF", "Account", "*", "SavedVariables", "AHSnap.lua")))
+LEGACY_REALMS = {"CAMWOWUS1Realm2PvP-Horde": "gm14-Horde", "-Horde": "gm14-Horde"}  # AHSnap realm keys -> Crafter's Journal's AH key
+
+
+def realm_key(key):
+    return LEGACY_REALMS.get(key, key)
+
+
+def realm_label(key):
+    m = re.match(r"gm\d+-(\w+)$", key)
+    if m:
+        return "%s auction house" % m.group(1)
+    parts = key.rsplit("-", 1)
+    return "%s (%s)" % (parts[0], parts[1]) if len(parts) == 2 else key
+
+
+def find_saved(wow, name="AHSnap.lua"):
+    return sorted(glob.glob(os.path.join(wow, "WTF", "Account", "*", "SavedVariables", name)))
+
+
+def read_var(path, var):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return parse_saved_variables(f.read()).get(var) or {}
+
+
+def cj_record(scan):
+    """A Crafter's Journal scan -> (t, auctions, {key: (qty, auctions, lo, mkt, value, listings)})."""
+    items = {}
+    for item_id, it in (scan.get("items") or {}).items():
+        if not isinstance(it, dict) or not it.get("quantity"):
+            continue
+        lo = num(it.get("minUnit"))
+        ladder = as_list(it.get("ladder"))
+        steps = [[num(ladder[i]), num(ladder[i + 1])] for i in range(0, len(ladder) - 1, 2)
+                 if num(ladder[i]) and num(ladder[i + 1])]
+        if steps:  # the price MARKET_DEPTH into the stock, as for AHSnap's full listings
+            target, acc, mkt = max(1, sum(q for _, q in steps) * MARKET_DEPTH), 0, steps[0][0]
+            for price, q in steps:
+                acc += q
+                if acc >= target:
+                    mkt = price
+                    break
+        else:
+            mkt = num(it.get("median")) or lo
+        qty, n = num(it.get("quantity")) or 0, num(it.get("listings")) or 0
+        items[str(item_id)] = (qty, n, lo, mkt, (num(it.get("avgUnit")) or 0) * qty, steps)
+    return scan["time"], num(scan.get("total")) or sum(v[1] for v in items.values()), items
+
+
+def ahsnap_record(scan):
+    items = {}
+    for key, groups in parse_scan(scan).items():
+        qty, n, lo, mkt, value = summarize(groups)
+        items[key] = (qty, n, lo, mkt, value, sort_groups(groups))
+    return scan["t"], scan.get("n") or sum(v[1] for v in items.values()), items
+
+
+def collect(wow):
+    """({realm key: {t: record}}, item meta) from every account's saved data."""
+    scans, meta = {}, {}
+    for path in find_saved(wow, "AHSnap.lua"):
+        db = read_var(path, "AHSnapDB")
+        meta.update({str(k): v for k, v in (db.get("items") or {}).items()})
+        for key, lst in (db.get("scans") or {}).items():
+            for sc in as_list(lst):
+                if isinstance(sc, dict) and sc.get("t"):
+                    scans.setdefault(realm_key(key), {})[sc["t"]] = lambda sc=sc: ahsnap_record(sc)
+    for path in find_saved(wow, "CraftersJournal.lua"):
+        db = read_var(path, "CraftersJournalDB")
+        for key, sc in (db.get("scans") or {}).items():
+            if isinstance(sc, dict) and sc.get("time") and isinstance(sc.get("items"), dict):
+                scans.setdefault(key, {})[sc["time"]] = lambda sc=sc: cj_record(sc)
+    for path in find_saved(wow, "LetsGetRich.lua"):
+        meta.update({str(k): v for k, v in (read_var(path, "LetsGetRichDB").get("items") or {}).items()})
+    return scans, meta
+
+
+def migrate_legacy(realms_index):
+    for old, new in LEGACY_REALMS.items():
+        src, dst = os.path.join(DATA, slug(old)), os.path.join(DATA, slug(new))
+        if os.path.isdir(src) and not os.path.isdir(dst):
+            os.replace(src, dst)
+            latest = load(os.path.join(dst, "latest.json"), None)
+            if latest:
+                latest["realm"] = new
+                save(os.path.join(dst, "latest.json"), latest)
+        realms_index.pop(old, None)
 
 
 def ingest(wow, quiet=False):
-    files = find_saved(wow)
-    if not files:
-        print("No AHSnap data found under %s\\WTF yet. Scan in game, then /reload." % wow)
+    scans, meta_raw = collect(wow)
+    if not scans:
+        print("No scans found under %s\\WTF yet. Scan with Crafter's Journal, then /reload." % wow)
         return 0
+    # the item details: what the game told us, kept in site/data so they outlive the saved files
+    meta_path = os.path.join(DATA, "items-meta.json")
+    known = load(meta_path, {})
+    for k, v in meta_raw.items():
+        if isinstance(v, str) and v.split("|", 1)[0]:
+            known[k] = v
+    save(meta_path, known)
+    meta = {k: parse_item(v) for k, v in known.items()}
+
     realms_index = {r["key"]: r for r in load(os.path.join(DATA, "realms.json"), [])}
+    migrate_legacy(realms_index)
     added = 0
-    for path in files:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            db = parse_saved_variables(f.read()).get("AHSnapDB") or {}
-        meta = {k: parse_item(v) for k, v in (db.get("items") or {}).items()}
-        for realm_key, scans in (db.get("scans") or {}).items():
-            added += ingest_realm(realm_key, as_list(scans), meta, realms_index)
+    for key, by_time in scans.items():
+        added += ingest_realm(key, by_time, meta, realms_index)
     save(os.path.join(DATA, "realms.json"), sorted(realms_index.values(), key=lambda r: r["label"]))
     if not quiet or added:
-        print("%d new scan(s) added." % added if added else "No new scans. (Did you /reload after scanning?)")
+        print("%d new scan(s) added." % added if added else "No new scans.")
     return added
 
 
-def ingest_realm(realm_key, scans, meta, realms_index):
-    d = os.path.join(DATA, slug(realm_key))
+def ingest_realm(key, by_time, meta, realms_index):
+    d = os.path.join(DATA, slug(key))
     scans_path = os.path.join(d, "scans.json")
     done = load(scans_path, [])
     have = {s[0] for s in done}
-    new = sorted((s for s in scans if isinstance(s, dict) and s.get("t") and s["t"] not in have), key=lambda s: s["t"])
+    new = sorted(t for t in by_time if t not in have)
     if not new:
+        if key in realms_index:
+            realms_index[key]["label"] = realm_label(key)
         return 0
 
     shards = {}
 
-    def shard(key):
-        i = (num(key.split(".")[0]) or 0) % SHARDS
+    def shard(item):
+        i = (num(item.split(".")[0]) or 0) % SHARDS
         if i not in shards:
             shards[i] = load(os.path.join(d, "history", "%02d.json" % i), {})
         return shards[i]
 
     latest = None
-    for scan in new:
-        t = scan["t"]
-        items = parse_scan(scan)
+    for t in new:
+        t, auctions, items = by_time[t]()
         value = 0
-        for key, groups in items.items():
-            qty, auctions, lo, mkt, v = summarize(groups)
+        for item, (qty, n, lo, mkt, v, _) in items.items():
             value += v
-            shard(key).setdefault(key, []).append([t, lo, mkt, qty])
-        done.append([t, scan.get("n") or sum(sum(g[4] for g in gs) for gs in items.values()), len(items), value])
-        latest = (t, items)
-        print("  %s  %s: %d items" % (realm_key, time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), len(items)))
+            h = shard(item).setdefault(item, [])
+            h.append([t, lo, mkt, qty])
+            h.sort()
+        done.append([t, auctions, len(items), value])
+        latest = (t, auctions, items)
+        print("  %s  %s: %d items" % (key, time.strftime("%Y-%m-%d %H:%M", time.localtime(t)), len(items)))
 
     done.sort()
     for i, h in shards.items():
@@ -301,34 +400,29 @@ def ingest_realm(realm_key, scans, meta, realms_index):
     save(scans_path, done)
 
     current = load(os.path.join(d, "latest.json"), {})
-    t, items = latest
-    if t >= current.get("t", 0):
-        write_latest(d, realm_key, t, items, meta, shard)
+    if latest[0] >= current.get("t", 0):
+        write_latest(d, key, latest, meta, shard)
 
-    label = realm_key.rsplit("-", 1)
-    realms_index[realm_key] = {
-        "key": realm_key, "slug": slug(realm_key),
-        "label": "%s (%s)" % (label[0], label[1]) if len(label) == 2 else realm_key,
+    realms_index[key] = {
+        "key": key, "slug": slug(key), "label": realm_label(key),
         "t": done[-1][0], "scans": len(done), "auctions": done[-1][1], "items": done[-1][2],
     }
     return len(new)
 
 
-def write_latest(d, realm_key, t, items, meta, shard):
+def write_latest(d, key, latest, meta, shard):
+    t, auctions, items = latest
     since = t - USUAL_DAYS * 86400
     rows = []
-    auctions = 0
-    for key, groups in items.items():
-        qty, n, lo, mkt, _ = summarize(groups)
-        auctions += n
-        past = [h[2] for h in shard(key).get(key, []) if since <= h[0] < t and h[2]]
+    for item, (qty, n, lo, mkt, _, listings) in items.items():
+        past = [h[2] for h in shard(item).get(item, []) if since <= h[0] < t and h[2]]
         usual = round(median(past)) if len(past) >= 2 else None
-        m = meta.get(key) or parse_item("")
-        rows.append([key, m["name"] or ("Item " + key), m["quality"], m["ilvl"], m["req"], m["type"], m["subtype"],
-                     m["slot"], m["icon"], m["vendor"], qty, n, lo, mkt, usual, sort_groups(groups)])
+        m = meta.get(item) or meta.get(item.split(".")[0]) or parse_item("")
+        rows.append([item, m["name"] or ("Item " + item), m["quality"], m["ilvl"], m["req"], m["type"], m["subtype"],
+                     m["slot"], m["icon"], m["vendor"], qty, n, lo, mkt, usual, listings])
     rows.sort(key=lambda r: r[1].lower())
     save(os.path.join(d, "latest.json"), {
-        "realm": realm_key, "t": t, "auctions": auctions, "shards": SHARDS, "usualDays": USUAL_DAYS,
+        "realm": key, "t": t, "auctions": auctions, "shards": SHARDS, "usualDays": USUAL_DAYS,
         "fields": ["key", "name", "quality", "ilvl", "req", "type", "subtype", "slot", "icon", "vendor",
                    "qty", "auctions", "min", "market", "usual", "listings"],
         "items": rows,
@@ -357,44 +451,26 @@ def serve(port):
         pass
 
 
-def git(*args, check=True):
-    return subprocess.run(["git", *args], cwd=ROOT, check=check, capture_output=True, text=True, encoding="utf-8", errors="replace")
-
-
 def deploy():
     print("Deploying to Cloudflare...")
-    r = subprocess.run("npx --yes wrangler@4.81.0 deploy", cwd=ROOT, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    no_window = 0x08000000 if os.name == "nt" else 0  # run from the sync watcher: no console flashing over the game
+    r = subprocess.run("npx --yes wrangler@4.81.0 deploy", cwd=ROOT, shell=True, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", creationflags=no_window)
     if r.returncode:
         sys.exit("wrangler deploy failed:\n" + r.stdout[-2000:] + r.stderr[-2000:])
     print("Live at https://ah.clipp-y.com")
 
 
-def publish():
-    if not os.path.isdir(os.path.join(ROOT, ".git")):
-        sys.exit("Not a git repo yet: see README, Hosting.")
-    git("add", "site/data")
-    if not git("diff", "--cached", "--quiet", check=False).returncode:
-        print("Nothing new to publish.")
-        return
-    git("commit", "-m", "Scan " + time.strftime("%Y-%m-%d %H:%M"))
-    if git("remote", check=False).stdout.strip():
-        r = git("push", check=False)
-        print("git push failed (the site still deploys):\n" + r.stderr if r.returncode else "Pushed to GitHub.")
-    deploy()
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="ingest", choices=["ingest", "serve", "publish", "deploy"])
+    ap.add_argument("command", nargs="?", default="ingest", choices=["ingest", "serve", "publish", "auto", "deploy"])
     ap.add_argument("--wow", default=os.environ.get("AHSNAP_WOW", DEFAULT_WOW), help="the _forever_ folder")
     ap.add_argument("--port", type=int, default=8788)
     a = ap.parse_args()
-    ingest(a.wow)
+    added = ingest(a.wow, quiet=a.command == "auto")
     if a.command == "serve":
         serve(a.port)
-    elif a.command == "publish":
-        publish()
-    elif a.command == "deploy":
+    elif a.command in ("publish", "deploy") or (a.command == "auto" and added):
         deploy()
 
 
