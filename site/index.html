@@ -155,6 +155,30 @@
     </div>
   </section>
 
+  <!-- One zone's farm map: mob spots circled, herb and ore nodes as dots (grind.json, from tools/grind.py) -->
+  <section id="map" class="view" hidden>
+    <button id="m-back" type="button" class="link">‹ Back</button>
+    <div class="item-head"><div><h1 id="m-name"></h1><p id="m-meta" class="muted"></p></div></div>
+    <div class="seg chips" id="m-items" role="group" aria-label="Show one material"></div>
+    <div class="map-grid">
+      <div>
+        <div class="map-wrap" id="m-wrap"><img id="m-img" alt="" width="772" height="515"><svg id="m-svg" viewBox="0 0 772 515" aria-hidden="true"></svg></div>
+        <p id="m-nomap" class="empty-note" hidden>Wowhead has no map picture of this Forever zone yet: the spots are listed with their coordinates.</p>
+        <p class="muted small">Numbered circles: where each mob spawns in groups (the number matches the list). Dots: herb and ore nodes. Spawn data from Questie's Forever database.</p>
+      </div>
+      <div>
+        <div class="panel" id="m-mobs">
+          <div class="panel-head"><h2>Mobs to grind</h2><span class="hint">Value per kill: drop chance × market price, for the materials listed</span></div>
+          <div class="panel-body"></div>
+        </div>
+        <div class="panel" id="m-nodes">
+          <div class="panel-head"><h2>Herbs and ore</h2></div>
+          <div class="panel-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- One item -->
   <section id="item" class="view" hidden>
     <button id="back" type="button" class="link">‹ Back</button>

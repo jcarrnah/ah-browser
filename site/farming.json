@@ -1,5 +1,5 @@
 {
- "_about": "Where materials come from, by item name. how: herb | ore | skin | cloth | elemental | disenchant. zones in rough best-first order. Hand-written for Classic Era zones; WoW Forever's custom items are left out until we know where they drop. zones: [min level, max level, Wowhead zone id]. spots: [zone, where in it] for the best-known farms only. Zephras Isle and Riverglades (Forever zones): from OneForAll's gathering guide.",
+ "_about": "Where materials come from, by item name. how: herb | ore | skin | cloth | elemental | disenchant. zones in rough best-first order. Hand-written for Classic Era zones; WoW Forever's custom items are left out until we know where they drop. zones: [min level, max level, Wowhead zone id]. spots: [zone, where in it] for the best-known farms only. Zephras Isle and Riverglades (Forever zones): from OneForAll's gathering guide. mobs: the mobs to skin, for leathers that only come from skinning (tools/grind.py circles them).",
  "zones": {
   "Elwynn Forest": [
    1,
@@ -712,6 +712,10 @@
      "Un'Goro Crater",
      "Devilsaurs roam the whole crater floor"
     ]
+   ],
+   "mobs": [
+    "Devilsaur",
+    "Ironhide Devilsaur"
    ]
   },
   "Frostsaber Leather": {
@@ -725,6 +729,13 @@
      "Winterspring",
      "Frostsaber Rock (north)"
     ]
+   ],
+   "mobs": [
+    "Frostsaber",
+    "Frostsaber Stalker",
+    "Frostsaber Huntress",
+    "Frostsaber Cub",
+    "Frostsaber Pride Watcher"
    ]
   },
   "Black Dragonscale": {

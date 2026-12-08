@@ -51,6 +51,12 @@ Sunday after next; add `&dmf=1` to the address to see it any time), Home ranks t
 (`site/darkmoon.json`, WoW Forever's ticket counts) by tickets per silver, buying one turn-in at the lowest buyouts. Icons and tooltips come from Wowhead's Classic database; items Wowhead doesn't
 know still show.
 
+**Farm maps**: each zone's "Map ›" shows where to farm: the mobs that drop its materials circled where they spawn in
+groups (numbered, ranked by value per kill = drop chance × market price), roaming skinning mobs' patrol paths, and herb
+and ore nodes as dots. `python tools\grind.py` builds `site/grind.json` and `site/maps/` from QuestieDB's Forever
+database in the game folder (`tools/questie.py` reads it); rerun it after Questie updates or after changing
+`farming.json`, then deploy. Map pictures are Wowhead's Classic zone maps; Forever's new zones have none yet.
+
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.
 

@@ -449,7 +449,7 @@ function renderFarm() {
     const fit = lvl && z.lv && lvl >= z.lv[0] && lvl <= z.lv[1] + 3;
     return `<div class="panel zone${fit ? " fit" : ""}">
       <div class="panel-head"><h3>${esc(z.name)}</h3><span class="lv">${z.lv ? `Level ${z.lv[0]}–${z.lv[1]}` : ""}</span>
-        ${mapLink(zoneMap(z.name))}
+        ${grindZoneId(z.name) ? `<a class="map" href="${mapHref(grindZoneId(z.name))}">Map ›</a>` : mapLink(zoneMap(z.name))}
         <span class="total">${money(z.total)} <span class="muted">for one of each</span></span></div>
       <div class="panel-body">${rowsTable(z.mats.slice(0, 6).map((m) => m.r), [
         [(r) => money(r.market)],
@@ -463,6 +463,89 @@ function renderFarm() {
     [(r) => money(r.market)],
     [(r) => pct(r.vs, "gain")],
   ], "No enchanting materials in this scan.");
+  refreshWowhead();
+}
+
+// ---------------------------------------------------------------- farm maps (grind.json, from tools/grind.py)
+
+async function loadGrind() {
+  if (!state.grind) state.grind = await getJSON("grind.json").catch(() => ({ items: {}, mobs: {}, zones: {} }));
+  return state.grind;
+}
+function grindZoneId(name) {
+  for (const [id, z] of Object.entries(state.grind?.zones || {})) if (z.n === name) return id;
+  return null;
+}
+const mapHref = (zid, iid) => "#" + new URLSearchParams({ v: "map", z: zid, ...(iid ? { i: iid } : {}) });
+// zones where one material has mob spots or nodes: [{ id, name, mobs, nodes }]
+function grindZonesFor(iid) {
+  const out = [];
+  for (const [id, z] of Object.entries(state.grind?.zones || {})) {
+    const mobs = Object.values(z.mobs).filter((m) => iid in m.i).length;
+    const nodes = (z.nodes[iid] || []).length;
+    if (mobs || nodes) out.push({ id, name: z.n, mobs, nodes });
+  }
+  return out.sort((a, b) => b.mobs - a.mobs || b.nodes - a.nodes);
+}
+
+const NODE_COLORS = ["#5fd35f", "#f0a33c", "#4c9cf0", "#e86fd0", "#e8e05a", "#58d6d0", "#f07070", "#b08cff", "#ffffff", "#9d9d9d"];
+const MX = 7.72, MY = 5.15, MR = 6.4;   // map percent -> picture pixels (772 x 515)
+
+async function renderMap(p) {
+  const g = await loadGrind();
+  const zid = p.get("z"), only = p.get("i");
+  const z = g.zones[zid];
+  if (!z) { $("#m-name").textContent = "No map for this zone"; $("#m-items").innerHTML = ""; $("#m-svg").innerHTML = ""; return; }
+  const market = (iid) => state.byName.get(g.items[iid]?.n)?.market ?? null;
+  const lv = state.farm.zones[z.n];
+  $("#m-name").textContent = z.n;
+  $("#m-meta").textContent = [lv ? `Level ${lv[0]}–${lv[1]}` : "", "materials worth farming here, priced from the last scan"].filter(Boolean).join(" · ");
+
+  // the filter: every material found here, dearest first
+  const ids = [...new Set([...Object.values(z.mobs).flatMap((m) => Object.keys(m.i)), ...Object.keys(z.nodes)])]
+    .sort((a, b) => (market(b) ?? 0) - (market(a) ?? 0));
+  $("#m-items").innerHTML = `<button type="button" data-i=""${only ? "" : ' class="on"'}>All</button>` +
+    ids.map((i) => `<button type="button" data-i="${i}"${only === i ? ' class="on"' : ""}>${esc(g.items[i].n)} <span class="muted">${moneyText(market(i))}</span></button>`).join("");
+
+  // mobs, best value per kill first
+  const mobs = Object.entries(z.mobs).filter(([, m]) => !only || only in m.i).map(([nid, m]) => {
+    let value = 0, unknown = false;
+    for (const [i, rate] of Object.entries(m.i)) {
+      if (rate == null) unknown = true; else value += (rate / 100) * (market(i) ?? 0);
+    }
+    return { nid, mob: g.mobs[nid], m, value, unknown };
+  }).sort((a, b) => b.value - a.value || a.unknown - b.unknown);
+  mobs.forEach((x, n) => (x.n = n + 1));
+  const nodes = Object.entries(z.nodes).filter(([i]) => !only || only === i);
+  const color = (i) => NODE_COLORS[ids.indexOf(i) % NODE_COLORS.length];
+
+  $("#m-img").hidden = !z.map;
+  $("#m-wrap").hidden = !z.map;
+  $("#m-nomap").hidden = !!z.map;
+  if (z.map) $("#m-img").src = `maps/${zid}.jpg`;
+  $("#m-svg").innerHTML =
+    nodes.map(([i, pts]) => pts.map(([x, y]) => `<circle class="node" data-i="${i}" cx="${(x * MX).toFixed(1)}" cy="${(y * MY).toFixed(1)}" r="3.2" fill="${color(i)}"/>`).join("")).join("") +
+    mobs.map((x) => (x.m.w || []).map((path) => `<polyline class="path" data-m="${x.nid}" points="${path.map(([px, py]) => `${(px * MX).toFixed(1)},${(py * MY).toFixed(1)}`).join(" ")}"/>`).join("")).join("") +
+    mobs.slice().reverse().map((x) => x.m.c.map(([cx, cy, r]) => `<g class="spot" data-m="${x.nid}"><circle cx="${(cx * MX).toFixed(1)}" cy="${(cy * MY).toFixed(1)}" r="${Math.max(10, r * MR).toFixed(1)}"/>
+      <text x="${(cx * MX).toFixed(1)}" y="${(cy * MY).toFixed(1)}">${x.n}</text></g>`).join("")).join("");
+
+  const wh = (nid) => `https://www.wowhead.com/${WOWHEAD}/npc=${nid}`;
+  $("#m-mobs .panel-body").innerHTML = mobs.length ? `<table class="rows"><tbody>${mobs.map((x) => `<tr data-m="${x.nid}">
+      <td class="star-col"><span class="num-badge">${x.n}</span></td>
+      <td class="name"><a href="${wh(x.nid)}" target="_blank" rel="noopener">${esc(x.mob.n)}</a>${x.mob.e ? '<span class="tag">elite</span>' : ""}
+        <span class="sub">Level ${x.mob.l[0]}${x.mob.l[1] !== x.mob.l[0] ? "–" + x.mob.l[1] : ""} · ${Object.entries(x.m.i).map(([i, r]) =>
+          `${esc(g.items[i].n)} ${r == null ? (g.items[i].how === "skin" ? "(skin)" : "(chance unknown)") : r + "%"}`).join(", ")}
+          ${!z.map ? ` · at ${x.m.c.map((c) => `${c[0]}, ${c[1]}`).join("; ")}` : ""}</span></td>
+      <td class="num">${cellLabel("Per kill", x.value ? money(x.value) : '<span class="muted">?</span>')}</td>
+      <td class="num hide-s">${cellLabel("Spawns", x.m.c.reduce((s, c) => s + c[3], 0))}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="empty-note">No mobs here drop the materials on the Farm list.</p>';
+  $("#m-nodes").hidden = !nodes.length;
+  $("#m-nodes .panel-body").innerHTML = `<table class="rows"><tbody>${nodes.map(([i, pts]) => {
+    const r = state.byName.get(g.items[i].n);
+    return `<tr${r ? ` data-key="${esc(r.key)}"` : ""}><td class="name"><span class="sw" style="background:${color(i)}"></span>${r ? whLink(r, esc(r.name)) : esc(g.items[i].n)}
+      <span class="sub">${HOW[g.items[i].how]} · ${pts.length} nodes</span></td>
+      <td class="num">${cellLabel("Market", money(market(i)))}</td></tr>`;
+  }).join("")}</tbody></table>`;
   refreshWowhead();
 }
 
@@ -563,13 +646,16 @@ async function showItem(key) {
     <b class="pos">${money(r.flip)}</b> each after the 5% cut.${r.seen < 8 ? " Few scans so far: check the chart before buying big." : ""}</p></div>`);
   if (r.vflip) callouts.push(`<div class="callout"><h3>Vendor flip</h3><p>Listed at ${money(r.min)}, a vendor pays ${money(r.vendor)}: <b class="pos">${money(r.vflip)}</b> each, no waiting.</p></div>`);
   $("#i-flip").innerHTML = callouts.join("");
+  await loadGrind();
   const fi = state.farm.items?.[r.name];
+  const gz = grindZonesFor(String(itemId(r.key)));
   const itemMap = `https://www.wowhead.com/${WOWHEAD}/item=${itemId(r.key)}`;
   $("#i-farm").innerHTML = fi ? `<div class="callout"><h3>Where to get it · ${esc(HOW[fi.how])}
       ${mapLink(itemMap, "What drops or gathers it, with maps ›")}</h3>
     ${(fi.spots || []).length ? `<ul class="spots">${fi.spots.map(([z, where]) => `<li><b>${esc(z)}</b>: ${esc(where)} ${mapLink(zoneMap(z), "map ›")}</li>`).join("")}</ul>` : ""}
     <p>${fi.zones.map((z) => { const lv = state.farm.zones[z]; const href = zoneMap(z);
       return `${href ? `<a href="${href}" target="_blank" rel="noopener">${esc(z)}</a>` : esc(z)}${lv ? ` <span class="muted">(${lv[0]}–${lv[1]})</span>` : ""}`; }).join(", ")}</p>
+    ${gz.length ? `<p><b>Farm maps:</b> ${gz.slice(0, 12).map((x) => `<a href="${mapHref(x.id, String(itemId(r.key)))}">${esc(x.name)}</a> <span class="muted">(${x.mobs ? `${x.mobs} mob${x.mobs === 1 ? "" : "s"}` : `${x.nodes} nodes`})</span>`).join(", ")}${gz.length > 12 ? ` + ${gz.length - 12} more` : ""}</p>` : ""}
     ${fi.note ? `<p class="muted">${esc(fi.note)}</p>` : ""}</div>` : "";
 
   if (!r.listings.length) {
@@ -795,8 +881,8 @@ function update(resetPage = true) {
 
 function show(view) {
   state.view = view;
-  for (const v of ["home", "browse", "buffs", "farm", "item"]) $("#" + v).hidden = v !== view;
-  $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === view));
+  for (const v of ["home", "browse", "buffs", "farm", "map", "item"]) $("#" + v).hidden = v !== view;
+  $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === (view === "map" ? "farm" : view)));
 }
 
 // browse filters from the address bar
@@ -822,7 +908,8 @@ async function route() {
   if (item) return showItem(item);
   const v = p.get("v") || "home";
   if (v === "browse") { show("browse"); readBrowse(p); }
-  else if (v === "farm") { show("farm"); renderFarm(); }
+  else if (v === "farm") { show("farm"); await loadGrind(); renderFarm(); }
+  else if (v === "map") { show("map"); window.scrollTo(0, 0); await renderMap(p); }
   else if (v === "buffs") { show("buffs"); renderBuffs(); }
   else { show("home"); renderHome(); }
 }
@@ -915,6 +1002,25 @@ async function start() {
     if (rm) { ev.stopPropagation(); editKit(rm.dataset.kit, rm.dataset.kitRm, false); renderBuffs(); }
     if (reset) { delete state.kitEdits[reset.dataset.kitReset]; saveKitEdits(); renderBuffs(); }
   }, true);
+
+  // farm map: one material or all, highlight a mob's circles from its row, back
+  $("#m-items").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-i]");
+    if (!b) return;
+    const p = new URLSearchParams(location.hash.slice(1));
+    if (b.dataset.i) p.set("i", b.dataset.i); else p.delete("i");
+    history.replaceState(null, "", "#" + p);
+    renderMap(p);
+  });
+  const hl = (nid) => {
+    $$("#m-svg .spot").forEach((g) => { g.classList.toggle("hl", g.dataset.m === nid); g.classList.toggle("dim", !!nid && g.dataset.m !== nid); });
+    $$("#m-mobs tr[data-m]").forEach((tr) => tr.classList.toggle("hl", tr.dataset.m === nid));
+  };
+  $("#m-mobs").addEventListener("mouseover", (ev) => hl(ev.target.closest("tr[data-m]")?.dataset.m || null));
+  $("#m-mobs").addEventListener("mouseleave", () => hl(null));
+  $("#m-svg").addEventListener("mouseover", (ev) => hl(ev.target.closest(".spot")?.dataset.m || null));
+  $("#m-svg").addEventListener("mouseleave", () => hl(null));
+  $("#m-back").addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#v=farm"; });
 
   // home buttons that scroll to a panel on the page
   $(".quick").addEventListener("click", (ev) => {

@@ -259,3 +259,22 @@ a.map:hover { background: #3a2c12; }
 .spots li { margin: 2px 0; }
 .spots b { color: var(--ink); font-weight: 600; }
 .kit-note { margin: 0 0 4px; color: var(--ink-3); font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- farm map */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.map-grid { display: grid; grid-template-columns: minmax(0, 772px) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.map-wrap { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--line-2); }
+.map-wrap img { display: block; width: 100%; height: auto; }
+.map-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.spot circle { fill: rgba(240, 199, 94, .16); stroke: #f0c75e; stroke-width: 2; }
+.spot text { fill: #fff; font: 700 13px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: #000; stroke-width: 3px; }
+.spot.hl circle { fill: rgba(240, 199, 94, .42); stroke: #fff; stroke-width: 3; }
+.spot.dim { opacity: .25; }
+.node { stroke: #000; stroke-width: 1; }
+.node.dim { opacity: .12; }
+.num-badge { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 10px; background: #3a2c12; border: 1px solid var(--line-2); color: var(--title); font-weight: 700; font-size: 12px; text-align: center; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid #000; vertical-align: 0; }
+#m-mobs tr.hl td { background: var(--row-hover); }
+@media (max-width: 1100px) { .map-grid { grid-template-columns: 1fr; } }
+.chips.seg button { border-radius: 5px; margin-left: 0; }
+.path { fill: none; stroke: #f0c75e; stroke-width: 2; stroke-dasharray: 6 4; opacity: .8; }
