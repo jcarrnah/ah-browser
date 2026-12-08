@@ -407,6 +407,9 @@ function G.ResetRenderer()
   local entry = {
     t = time(), zone = GetZoneText and GetZoneText() or "?", sub = GetSubZoneText and GetSubZoneText() or "",
     glow = Get("bloomEnable"), sunshafts = Get("sunShafts"), ssao = Get("graphicsSSAO"), preset = Char().preset,
+    -- the first logged white-out (Winterspring) had glow off: HDR and fog are next in line
+    hdr = Get("HDROutput"), hdrPeak = Get("HDRPeakBrightness"), fog = Get("volumeFog"), fogLevel = Get("volumeFogLevel"),
+    ffxGlow = Get("ffxGlow"), light = Get("graphicsLightMode"),
   }
   table.insert(g.resets, entry)
   while #g.resets > RESETS_KEPT do table.remove(g.resets, 1) end
@@ -421,18 +424,19 @@ BINDING_NAME_LETSGETRICH_GXRESTART = "Reset renderer (gxRestart)"
 function G.ResetSummary()
   local list = Store().resets
   if #list == 0 then return ns.Print("No renderer resets logged yet.") end
-  local places, glowOn = {}, 0
+  local places, glowOn, hdrOn = {}, 0, 0
   for _, r in ipairs(list) do
     local where = r.zone .. (r.sub ~= "" and (": " .. r.sub) or "")
     places[where] = (places[where] or 0) + 1
     if tonumber(r.glow) and tonumber(r.glow) > 0 then glowOn = glowOn + 1 end
+    if tonumber(r.hdr) and tonumber(r.hdr) > 0 then hdrOn = hdrOn + 1 end
   end
-  ns.Print(string.format("%d resets logged. Glow was on for %d of them.", #list, glowOn))
+  ns.Print(string.format("%d resets logged. Glow was on for %d of them, HDR for %d.", #list, glowOn, hdrOn))
   for where, n in pairs(places) do ns.Print(string.format("  %dx %s", n, where)) end
   for i = math.max(1, #list - 4), #list do
     local r = list[i]
-    ns.Print(string.format("  %s  %s  glow %s, sun shafts %s, SSAO %s", date("%b %d %H:%M", r.t), r.zone,
-      tostring(r.glow), tostring(r.sunshafts), tostring(r.ssao)))
+    ns.Print(string.format("  %s  %s  glow %s, HDR %s, sun shafts %s, SSAO %s, fog %s", date("%b %d %H:%M", r.t),
+      r.zone, tostring(r.glow), tostring(r.hdr or "?"), tostring(r.sunshafts), tostring(r.ssao), tostring(r.fogLevel or "?")))
   end
 end
 
