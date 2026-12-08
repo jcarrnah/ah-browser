@@ -409,7 +409,7 @@ function G.ResetRenderer()
     glow = Get("bloomEnable"), sunshafts = Get("sunShafts"), ssao = Get("graphicsSSAO"), preset = Char().preset,
     -- the first logged white-out (Winterspring) had glow off: HDR and fog are next in line
     hdr = Get("HDROutput"), hdrPeak = Get("HDRPeakBrightness"), fog = Get("volumeFog"), fogLevel = Get("volumeFogLevel"),
-    ffxGlow = Get("ffxGlow"), light = Get("graphicsLightMode"),
+    ffxGlow = Get("ffxGlow"), light = Get("graphicsLightMode"), format = Get("RenderFormat"), gi = Get("giQuality"),
   }
   table.insert(g.resets, entry)
   while #g.resets > RESETS_KEPT do table.remove(g.resets, 1) end
