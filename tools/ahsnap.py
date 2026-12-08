@@ -4,7 +4,7 @@
     python tools/ahsnap.py              read new scans into site/data (same as "ingest")
     python tools/ahsnap.py serve        ingest, then preview the site at http://localhost:8788
     python tools/ahsnap.py publish      ingest and deploy to ah.clipp-y.com
-    python tools/ahsnap.py auto         ingest; deploy only if there was a new scan (auctionator-sync runs this)
+    python tools/ahsnap.py auto         ingest; deploy only if there was a new scan or character data (auctionator-sync runs this)
     python tools/ahsnap.py deploy       ingest and deploy (after changing the site itself)
     python tools/ahsnap.py --wow "D:\\Games\\World of Warcraft\\_forever_" ...   another install
 
@@ -325,6 +325,86 @@ def collect(wow):
     return scans, meta
 
 
+LINK = re.compile(r"\|Hitem:(\d+):?([^|]*)\|h\[([^\]]*)\]")
+QUALITY_COLORS = {"9d9d9d": 0, "ffffff": 1, "1eff00": 2, "0070dd": 3, "a335ee": 4, "ff8000": 5}
+
+
+def parse_link(link):
+    """An item link -> [item id, name, quality, enchant id or 0]. Quality from "|cnIQ3:" (newer clients) or the
+    colour ("|cff0070dd")."""
+    link = link or ""
+    m = LINK.search(link)
+    if not m:
+        m2 = re.search(r"item:(\d+)", link)
+        return [int(m2.group(1)), "", 1, 0] if m2 else None
+    q = re.search(r"\|cnIQ(\d):", link)
+    c = re.search(r"\|c(?:ff)?([0-9a-fA-F]{6})", link)
+    quality = int(q.group(1)) if q else QUALITY_COLORS.get(c.group(1).lower(), 1) if c else 1
+    rest = m.group(2).split(":")
+    enchant = int(rest[0]) if rest and rest[0].isdigit() else 0
+    return [int(m.group(1)), m.group(3), quality, enchant]
+
+
+def bis_names(bis):
+    """{item id: [name, quality]} for the items on the BiS lists: the site's item details first, then QuestieDB
+    (tools/questie.py, in the game folder) for items nobody has listed."""
+    ids = {abs(int(i)) for specs in bis.values() for slots in (specs or {}).values()
+           for lst in (slots or {}).values() for i in as_list(lst) if str(i).lstrip("-").isdigit()}
+    meta = load(os.path.join(DATA, "items-meta.json"), {})
+    out, rest = {}, []
+    for i in ids:
+        v = meta.get(str(i))
+        if isinstance(v, str) and v.split("|", 1)[0]:
+            f = v.split("|")
+            out[str(i)] = [f[0], int(f[1]) if len(f) > 1 and f[1].isdigit() else 1]
+        else:
+            rest.append(i)
+    if rest:
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import questie
+            db = questie.DB()
+            for i in rest:
+                r = db.get("Item", i, "name")
+                if r and r.get("name"):
+                    out[str(i)] = [r["name"], None]
+        except Exception as e:   # no QuestieDB: the site shows those as "item 12345"
+            print("QuestieDB not read for item names:", e)
+    return out
+
+
+def write_characters(wow):
+    """site/data/characters.json from LetsGetRich's saved characters on every account (gear, quests, finished quests)
+    and the BiS lists it read from OneForAll. Only on the user's own site, which is behind Cloudflare Access.
+    True when it changed."""
+    chars, bis = {}, {}
+    for path in find_saved(wow, "LetsGetRich.lua"):
+        db = read_var(path, "LetsGetRichDB")
+        for cls, specs in (db.get("bis") or {}).items():
+            bis[cls] = specs
+        for guid, c in (db.get("chars") or {}).items():
+            if not isinstance(c, dict) or (guid in chars and (chars[guid].get("t") or 0) >= (c.get("t") or 0)):
+                continue
+            gear = c.get("gear") or {}
+            items = gear.items() if isinstance(gear, dict) else enumerate(gear, 1)
+            done = c.get("completed") or ""
+            chars[guid] = {
+                "guid": guid, "name": c.get("name"), "realm": c.get("realm"), "class": c.get("class"),
+                "race": c.get("race"), "faction": c.get("faction"), "level": c.get("level"), "zone": c.get("zone"),
+                "money": c.get("money"), "t": c.get("t"),
+                "gear": {str(k): parse_link(v) for k, v in items if isinstance(v, str) and parse_link(v)},
+                "quests": [q for q in as_list(c.get("quests")) if isinstance(q, dict)],
+                "completed": [int(x) for x in str(done).split(",") if x.strip().isdigit()],
+            }
+    out = {"chars": sorted(chars.values(), key=lambda c: -(c.get("level") or 0)), "bis": bis,
+           "names": bis_names(bis)}
+    path = os.path.join(DATA, "characters.json")
+    if load(path, None) == out:
+        return False
+    save(path, out)
+    return True
+
+
 def migrate_legacy(realms_index):
     for old, new in LEGACY_REALMS.items():
         src, dst = os.path.join(DATA, slug(old)), os.path.join(DATA, slug(new))
@@ -374,6 +454,9 @@ def ingest(wow, quiet=False):
     save(os.path.join(DATA, "realms.json"), sorted(realms_index.values(), key=lambda r: r["label"]))
     if not quiet or added:
         print("%d new scan(s) added." % added if added else "No new scans.")
+    if write_characters(wow):
+        print("Characters updated.")
+        added = added or 1      # "auto" deploys for new character data too
     return added
 
 

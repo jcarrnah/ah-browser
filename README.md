@@ -32,6 +32,10 @@ prime suspect), Sun shafts, SSAO. Render scale slider, DX12/DX11 (kept at login,
 renderer (`gxRestart`, also a key binding under AddOns) with a log of where it happened (`/gfx resets`). `/gfx dump`
 saves every CVar with its default to check names and ranges. KelaGraphics changes the same settings: keep it disabled.
 
+**Characters for the site** (`Character.lua`): at login and every `/reload` or logout it saves each character's gear,
+quest log and finished quests, plus OneForAll's BiS lists for the class (through OneForAll's public API), for the site's
+Character page. The site is behind Cloudflare Access, since this is personal.
+
 ## AH Browser site
 
 1. Scan with Crafter's Journal (or Auctionator) as usual, then `/reload` or log out.
@@ -56,6 +60,11 @@ groups (numbered, ranked by value per kill = drop chance × market price), roami
 and ore nodes as dots. `python tools\grind.py` builds `site/grind.json` and `site/maps/` from QuestieDB's Forever
 database in the game folder (`tools/questie.py` reads it); rerun it after Questie updates or after changing
 `farming.json`, then deploy. Map pictures are Wowhead's Classic zone maps; Forever's new zones have none yet.
+
+**Character page**: each character's gear against OneForAll's pre-raid BiS list for a spec (guessed from your gear,
+changeable), the upgrades ranked above it with where they come from (AH price, dungeon boss, quest reward), and the
+dungeons around your level with their quests marked done / in your log / can take, and the upgrades that drop there.
+`luajit tools\dungeons.lua` rebuilds `site/dungeons.json` from OneForAll's dungeon files after OneForAll updates.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.

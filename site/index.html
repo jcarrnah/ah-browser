@@ -18,6 +18,7 @@
     <a href="#v=browse" data-v="browse">Browse</a>
     <a href="#v=buffs" data-v="buffs">Buffs</a>
     <a href="#v=farm" data-v="farm">Farm</a>
+    <a href="#v=char" data-v="char" hidden>Character</a>
   </nav>
   <div class="search">
     <input id="gq" type="search" placeholder="Find an item…  ( / )" aria-label="Find an item" autocomplete="off">
@@ -176,6 +177,29 @@
           <div class="panel-body"></div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- Your characters: gear against OneForAll's BiS lists, upgrades (AH, dungeons, quests), dungeon quests done.
+       From LetsGetRich (saved at /reload) via tools/ahsnap.py: data/characters.json; dungeons.json from OneForAll. -->
+  <section id="char" class="view" hidden>
+    <div class="filters">
+      <select id="c-pick" aria-label="Character"></select>
+      <select id="c-spec" aria-label="Talent spec for the BiS list"></select>
+      <span id="c-meta" class="muted small"></span>
+    </div>
+    <div class="panel" id="c-gear">
+      <div class="panel-head"><h2>Gear and upgrades</h2><span class="hint">Your gear against OneForAll's pre-raid BiS list for the spec; upgrades = items ranked higher, with where to get them</span></div>
+      <div class="panel-body"></div>
+    </div>
+    <div class="panel" id="c-dungeons">
+      <div class="panel-head"><h2>Dungeons</h2><span class="hint">Quests: ✓ done · ▶ in your log · ○ can take · later = level too low</span>
+        <label class="check" style="margin-left:auto"><input id="c-alld" type="checkbox"> All levels</label></div>
+      <div class="panel-body"></div>
+    </div>
+    <div class="panel" id="c-log">
+      <div class="panel-head"><h2>Quest log</h2></div>
+      <div class="panel-body"></div>
     </div>
   </section>
 

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: LetsGetRich
-## Notes: Shares AH prices between your accounts on /reload, collects item names for the AH Browser site, and graphics presets per character. /lgr, /gfx
+## Notes: Shares AH prices between your accounts on /reload, collects item names and your characters (gear, quests) for the AH Browser site, and graphics presets per character. /lgr, /gfx
 ## Author: jcarr
 ## Version: 2.0.0
 ## Category: Auctions
@@ -17,5 +17,6 @@ Known.lua
 Core.lua
 Share.lua
 Items.lua
+Character.lua
 Graphics.lua
 GraphicsUI.lua

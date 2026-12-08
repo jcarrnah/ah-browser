@@ -549,6 +549,164 @@ async function renderMap(p) {
   refreshWowhead();
 }
 
+// ---------------------------------------------------------------- characters (data/characters.json, dungeons.json)
+
+// inventory slot -> OneForAll's BiS slot name, in paper-doll order
+const GEAR_SLOTS = [[1, "head"], [2, "neck"], [3, "shoulder"], [15, "back"], [5, "chest"], [9, "wrist"], [10, "hands"], [6, "waist"],
+  [7, "legs"], [8, "feet"], [11, "finger1"], [12, "finger2"], [13, "trinket1"], [14, "trinket2"], [16, "weapon"], [17, "offhand"], [18, "ranged"]];
+const SLOT_LABEL = { head: "Head", neck: "Neck", shoulder: "Shoulder", back: "Back", chest: "Chest", wrist: "Wrist", hands: "Hands",
+  waist: "Waist", legs: "Legs", feet: "Feet", finger1: "Ring", finger2: "Ring", trinket1: "Trinket", trinket2: "Trinket",
+  weapon: "Main hand", offhand: "Off hand", ranged: "Ranged" };
+const PAIR = { finger1: 12, finger2: 11, trinket1: 14, trinket2: 13 };   // the other ring / trinket slot
+
+async function loadChars() {
+  if (!state.chars) state.chars = await getJSON("data/characters.json").catch(() => ({ chars: [], bis: {}, names: {} }));
+  if (!state.dungeons) {
+    state.dungeons = (await getJSON("dungeons.json").catch(() => ({ dungeons: [] }))).dungeons;
+    // item id -> where it comes from: [{ d: dungeon, boss } | { d, quest } | { d, trash: true }]
+    const src = (state.itemSrc = new Map());
+    const add = (id, s) => { if (!src.has(id)) src.set(id, []); src.get(id).push(s); };
+    for (const d of state.dungeons) {
+      for (const b of d.bosses || []) for (const l of b.loot || []) add(l[0], { d: d.name, boss: b.name });
+      for (const q of d.quests || []) for (const l of q.rewardItems || []) add(l[0], { d: d.name, quest: q.name, faction: q.faction });
+      for (const l of d.trash || []) add(l[0], { d: d.name, trash: true });
+    }
+  }
+  return state.chars;
+}
+
+function itemInfo(id) {
+  const r = state.byKey.get(String(id));
+  const n = state.chars?.names?.[id];
+  let name = r?.name || n?.[0], q = r?.quality ?? n?.[1];
+  if (!name) for (const d of state.dungeons || []) {
+    for (const b of d.bosses || []) for (const l of b.loot || []) if (l[0] === id) { name = l[1]; q = l[3]; }
+    if (name) break;
+  }
+  return { id, r, name: name || `item ${id}`, q: q ?? 1 };
+}
+// an item: our own page when it's on the AH, else Wowhead
+function itemA(id, name, q) {
+  const i = itemInfo(id);
+  name = name || i.name; q = q ?? i.q;
+  return i.r ? `<a href="#${new URLSearchParams({ r: state.realm.slug, item: i.r.key })}" data-wowhead="item=${id}&domain=${WOWHEAD}" class="rq${q}">${esc(name)}</a>`
+    : `<a href="https://www.wowhead.com/${WOWHEAD}/item=${id}" target="_blank" rel="noopener" data-wowhead="item=${id}&domain=${WOWHEAD}" class="rq${q}">${esc(name)}</a>`;
+}
+
+// the BiS list of one slot for a spec, as positive ids
+const bisList = (c, spec, slot) => (state.chars.bis?.[c.class]?.[spec]?.[slot] || []).map((x) => Math.abs(+x));
+
+// the spec whose list your gear matches best (wearing the BiS pick counts most)
+function guessSpec(c) {
+  const specs = Object.keys(state.chars.bis?.[c.class] || {});
+  let best = specs[0], top = -1;
+  for (const s of specs) {
+    let score = 0;
+    for (const [inv, slot] of GEAR_SLOTS) {
+      const i = bisList(c, s, slot).indexOf(c.gear[inv]?.[0]);
+      if (i >= 0) score += 1 / (i + 1);
+    }
+    if (score > top) { top = score; best = s; }
+  }
+  return best;
+}
+
+// per slot: { slot, inv, worn, rank, ups: [ids ranked above what you wear] }; plus every upgrade id in one set
+function upgrades(c, spec) {
+  const all = new Set();
+  const rows = GEAR_SLOTS.map(([inv, slot]) => {
+    const list = bisList(c, spec, slot);
+    const worn = c.gear[inv] || null;
+    const other = PAIR[slot] ? c.gear[PAIR[slot]]?.[0] : null;
+    const rank = worn ? list.indexOf(worn[0]) : -1;
+    const ups = list.slice(0, rank < 0 ? list.length : rank).filter((id) => id !== other);
+    ups.forEach((id) => all.add(id));
+    return { slot, inv, worn, rank, size: list.length, ups };
+  });
+  return { rows, all };
+}
+
+function whereFrom(id, c) {
+  const out = [];
+  const r = state.byKey.get(String(id));
+  if (r && r.min != null) out.push(`AH ${moneyText(r.min)}`);
+  for (const s of (state.itemSrc.get(id) || []).filter((s) => !s.faction || s.faction === c.faction).slice(0, 2)) {
+    out.push(s.boss ? `${s.d}: ${s.boss}` : s.quest ? `quest “${s.quest}” (${s.d})` : `${s.d} trash`);
+  }
+  return out;
+}
+
+async function renderChar(p) {
+  const data = await loadChars();
+  const chars = data.chars || [];
+  if (!chars.length) {
+    $("#c-gear .panel-body").innerHTML = '<p class="empty-note">No characters yet: /reload in game with LetsGetRich, then let the sync publish (or run tools\\ahsnap.py deploy).</p>';
+    $("#c-dungeons").hidden = $("#c-log").hidden = true;
+    return;
+  }
+  $("#c-dungeons").hidden = $("#c-log").hidden = false;
+  let saved = null;
+  try { saved = localStorage.getItem("ahb.char"); } catch (_) { /* storage is optional */ }
+  const c = chars.find((x) => x.guid === p.get("c")) || chars.find((x) => x.guid === saved) || chars[0];
+  try { localStorage.setItem("ahb.char", c.guid); } catch (_) { /* storage is optional */ }
+  $("#c-pick").innerHTML = chars.map((x) => `<option value="${esc(x.guid)}"${x === c ? " selected" : ""}>${esc(x.name)} · ${x.level} ${esc(x.class?.toLowerCase() || "")}</option>`).join("");
+
+  const specs = Object.keys(data.bis?.[c.class] || {});
+  let spec = null;
+  try { spec = localStorage.getItem("ahb.spec." + c.guid); } catch (_) { /* storage is optional */ }
+  if (!specs.includes(spec)) spec = guessSpec(c);
+  $("#c-spec").innerHTML = specs.map((s) => `<option${s === spec ? " selected" : ""}>${esc(s)}</option>`).join("");
+  $("#c-spec").hidden = !specs.length;
+  $("#c-meta").innerHTML = [c.zone, c.money != null ? money(c.money) : "", c.t ? `saved ${ago(c.t)}` : ""].filter(Boolean).join(" · ");
+
+  // gear
+  const { rows, all } = upgrades(c, spec);
+  $("#c-gear .panel-body").innerHTML = !specs.length
+    ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
+    : `<table class="rows gear"><tbody>${rows.map((x) => {
+      const rank = !x.worn ? "" : x.rank === 0 ? '<span class="rank bis">BiS</span>'
+        : x.rank > 0 ? `<span class="rank">#${x.rank + 1} of ${x.size}</span>` : '<span class="rank off">not on the list</span>';
+      const ups = x.ups.slice(0, 5).map((id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span></li>`).join("");
+      return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
+        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${rank}</td>
+        <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : `<ul class="ups">${ups}${x.ups.length > 5 ? `<li class="muted small">+ ${x.ups.length - 5} more</li>` : ""}</ul>`}</td></tr>`;
+    }).join("")}</tbody></table>`;
+
+  // dungeons
+  const done = new Set(c.completed || []);
+  const inLog = new Map((c.quests || []).map((q) => [q.id, q]));
+  const lvl = c.level || 1;
+  const showAll = $("#c-alld").checked;
+  const range = (d) => (d.level || "").match(/\d+/g)?.map(Number) || [0, 99];
+  const ds = state.dungeons.filter((d) => { const [lo, hi = lo] = range(d); return showAll || (lo <= lvl + 2 && hi >= lvl - 6); });
+  $("#c-dungeons .panel-body").innerHTML = ds.length ? ds.map((d) => {
+    const qs = (d.quests || []).filter((q) => !q.faction || q.faction === c.faction);
+    const st = (q) => done.has(q.id) ? "done" : inLog.has(q.id) ? "log" : lvl >= (q.requires || 0) ? "can" : "later";
+    const nDone = qs.filter((q) => done.has(q.id)).length;
+    const loot = [...new Map((d.bosses || []).flatMap((b) => (b.loot || []).filter((l) => all.has(l[0])).map((l) => [l[0], b.name]))).entries()];
+    const open = qs.some((q) => st(q) === "log" || st(q) === "can") || loot.length;
+    return `<details class="dng"${open && !showAll ? " open" : ""}><summary><b>${esc(d.name)}</b><span class="pill">Level ${esc(d.level)} · ${esc(d.location || "")}</span>
+        <span class="pill">${qs.length ? `${nDone} of ${qs.length} quests done` : "no quests"}${loot.length ? ` · ${loot.length} upgrade${loot.length === 1 ? "" : "s"}` : ""}</span></summary>
+      ${qs.length ? `<ul class="qs">${qs.map((q) => {
+        const s = st(q);
+        const ups = (q.rewardItems || []).filter((l) => all.has(l[0]));
+        return `<li class="${s}"><span class="st">${{ done: "✓", log: "▶", can: "○", later: "·" }[s]}</span>${esc(q.name)} <span class="muted">(${q.level}${q.requires ? `, from ${q.requires}` : ""})</span>
+          ${s === "later" ? '<span class="muted small">later</span>' : ""}${ups.length ? `<span class="up">↑ ${ups.map((l) => itemA(l[0], l[1], l[2])).join(", ")}</span>` : ""}
+          ${s !== "done" && q.pickup ? `<span class="sub">${esc(q.pickup)}</span>` : ""}</li>`;
+      }).join("")}</ul>` : ""}
+      ${loot.length ? `<p class="small"><b>Upgrades that drop here:</b> ${loot.map(([id, boss]) => `${itemA(id)} <span class="src">${esc(boss)}</span>`).join(", ")}</p>` : ""}
+    </details>`;
+  }).join("") : '<p class="empty-note">No dungeons around this level.</p>';
+
+  // quest log, with the dungeon each quest belongs to
+  const qDungeon = new Map();
+  for (const d of state.dungeons) for (const q of d.quests || []) qDungeon.set(q.id, d.name);
+  $("#c-log .panel-body").innerHTML = (c.quests || []).length ? `<ul class="qs dng-log">${c.quests.map((q) =>
+    `<li>${q.done ? "✓ " : ""}${esc(q.title)} <span class="muted">(${q.level ?? "?"})</span>${qDungeon.has(q.id) ? ` <span class="tag">${esc(qDungeon.get(q.id))}</span>` : ""}</li>`).join("")}</ul>`
+    : '<p class="empty-note">The quest log is empty.</p>';
+  refreshWowhead();
+}
+
 // ---------------------------------------------------------------- browse
 
 function filter() {
@@ -881,7 +1039,7 @@ function update(resetPage = true) {
 
 function show(view) {
   state.view = view;
-  for (const v of ["home", "browse", "buffs", "farm", "map", "item"]) $("#" + v).hidden = v !== view;
+  for (const v of ["home", "browse", "buffs", "farm", "map", "char", "item"]) $("#" + v).hidden = v !== view;
   $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === (view === "map" ? "farm" : view)));
 }
 
@@ -910,6 +1068,7 @@ async function route() {
   if (v === "browse") { show("browse"); readBrowse(p); }
   else if (v === "farm") { show("farm"); await loadGrind(); renderFarm(); }
   else if (v === "map") { show("map"); window.scrollTo(0, 0); await renderMap(p); }
+  else if (v === "char") { show("char"); await renderChar(p); }
   else if (v === "buffs") { show("buffs"); renderBuffs(); }
   else { show("home"); renderHome(); }
 }
@@ -1002,6 +1161,16 @@ async function start() {
     if (rm) { ev.stopPropagation(); editKit(rm.dataset.kit, rm.dataset.kitRm, false); renderBuffs(); }
     if (reset) { delete state.kitEdits[reset.dataset.kitReset]; saveKitEdits(); renderBuffs(); }
   }, true);
+
+  // characters: pick one, pick the spec for the BiS list, all dungeon levels
+  const charHash = (guid) => "#" + new URLSearchParams({ v: "char", c: guid });
+  $("#c-pick").addEventListener("change", (e) => { location.hash = charHash(e.target.value); });
+  $("#c-spec").addEventListener("change", (e) => {
+    try { localStorage.setItem("ahb.spec." + $("#c-pick").value, e.target.value); } catch (_) { /* storage is optional */ }
+    renderChar(new URLSearchParams(location.hash.slice(1)));
+  });
+  $("#c-alld").addEventListener("change", () => renderChar(new URLSearchParams(location.hash.slice(1))));
+  loadChars().then((d) => { $('.tabs a[data-v="char"]').hidden = !(d.chars || []).length; });
 
   // farm map: one material or all, highlight a mob's circles from its row, back
   $("#m-items").addEventListener("click", (ev) => {
