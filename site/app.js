@@ -369,6 +369,7 @@ function renderDmf() {
   const w = dmfWindow(new Date(), force);
   const list = state.dmf.turnins || [];
   $("#h-dmf").hidden = !w || !list.length;
+  $("[data-jump=h-dmf]").hidden = $("#h-dmf").hidden;
   if ($("#h-dmf").hidden) return;
   const dd = (d) => d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
   $("#h-dmf .hint").textContent = (w.setup ? `Setting up in ${w.where}: opens ${dd(w.open)}` : `Open in ${w.where} through ${dd(w.last)}`)
@@ -443,7 +444,7 @@ function renderFarm() {
   let list = [...zones.values()];
   if (lvl) list = list.filter((z) => !z.lv || z.lv[0] <= lvl + 2);
   list.sort((a, b) => b.total - a.total);
-  $("#f-zones").innerHTML = list.length ? list.slice(0, 18).map((z) => {
+  $("#f-zones").innerHTML = list.length ? list.map((z) => {
     z.mats.sort((a, b) => (b.r.vs > 0.05) - (a.r.vs > 0.05) || b.r.market - a.r.market);
     const fit = lvl && z.lv && lvl >= z.lv[0] && lvl <= z.lv[1] + 3;
     return `<div class="panel zone${fit ? " fit" : ""}">
@@ -914,6 +915,12 @@ async function start() {
     if (rm) { ev.stopPropagation(); editKit(rm.dataset.kit, rm.dataset.kitRm, false); renderBuffs(); }
     if (reset) { delete state.kitEdits[reset.dataset.kitReset]; saveKitEdits(); renderBuffs(); }
   }, true);
+
+  // home buttons that scroll to a panel on the page
+  $(".quick").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-jump]");
+    if (b) $("#" + b.dataset.jump).scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   // anywhere: stars toggle, rows open their item (links inside rows open here, not on Wowhead)
   document.addEventListener("click", (ev) => {

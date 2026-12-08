@@ -116,6 +116,8 @@ input[type=number] { width: 64px; }
   display: block; padding: 10px 12px; border-radius: 8px; text-decoration: none; color: var(--ink);
   background: var(--sunk); border: 1px solid var(--line);
 }
+.quick { margin-bottom: 16px; }
+button.tile { font: inherit; text-align: left; cursor: pointer; width: 100%; }
 .tile:hover { border-color: var(--line-2); background: var(--raised); }
 .tile b { display: block; font: 700 15px var(--serif); color: var(--title); }
 .tile span { color: var(--ink-3); font-size: 12.5px; }

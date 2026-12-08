@@ -1,5 +1,5 @@
 {
- "_about": "Where materials come from, by item name. how: herb | ore | skin | cloth | elemental | disenchant. zones in rough best-first order. Hand-written for Classic Era zones; WoW Forever's custom items are left out until we know where they drop. zones: [min level, max level, Wowhead zone id]. spots: [zone, where in it] for the best-known farms only.",
+ "_about": "Where materials come from, by item name. how: herb | ore | skin | cloth | elemental | disenchant. zones in rough best-first order. Hand-written for Classic Era zones; WoW Forever's custom items are left out until we know where they drop. zones: [min level, max level, Wowhead zone id]. spots: [zone, where in it] for the best-known farms only. Zephras Isle and Riverglades (Forever zones): from OneForAll's gathering guide.",
  "zones": {
   "Elwynn Forest": [
    1,
@@ -190,6 +190,16 @@
    55,
    60,
    1377
+  ],
+  "Zephras Isle": [
+   1,
+   12,
+   0
+  ],
+  "Riverglades": [
+   35,
+   45,
+   0
   ]
  },
  "items": {
@@ -200,7 +210,8 @@
     "Durotar",
     "Mulgore",
     "Tirisfal Glades",
-    "Teldrassil"
+    "Teldrassil",
+    "Zephras Isle"
    ]
   },
   "Silverleaf": {
@@ -210,7 +221,8 @@
     "Durotar",
     "Mulgore",
     "Tirisfal Glades",
-    "Teldrassil"
+    "Teldrassil",
+    "Zephras Isle"
    ]
   },
   "Earthroot": {
@@ -220,7 +232,8 @@
     "Mulgore",
     "Elwynn Forest",
     "Dun Morogh",
-    "Loch Modan"
+    "Loch Modan",
+    "Zephras Isle"
    ]
   },
   "Mageroyal": {
@@ -499,7 +512,8 @@
     "Elwynn Forest",
     "Westfall",
     "The Barrens",
-    "Loch Modan"
+    "Loch Modan",
+    "Zephras Isle"
    ]
   },
   "Tin Ore": {
@@ -525,6 +539,7 @@
   "Iron Ore": {
    "how": "ore",
    "zones": [
+    "Riverglades",
     "Arathi Highlands",
     "Stranglethorn Vale",
     "Desolace",
@@ -539,7 +554,8 @@
     "Stranglethorn Vale",
     "Desolace",
     "Badlands",
-    "Dustwallow Marsh"
+    "Dustwallow Marsh",
+    "Riverglades"
    ],
    "note": "Rare, from Iron veins"
   },
@@ -640,7 +656,8 @@
     "Durotar",
     "Elwynn Forest",
     "Westfall",
-    "The Barrens"
+    "The Barrens",
+    "Zephras Isle"
    ]
   },
   "Medium Leather": {
