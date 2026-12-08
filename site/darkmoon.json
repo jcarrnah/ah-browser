@@ -1,26 +1,26 @@
 {
- "_about": "Darkmoon Faire ticket turn-ins on WoW Forever (method.gg's Forever guide, Nov 2026; Forever's ticket counts differ from Classic Era). Each: [item name, items per turn-in, tickets, NPC, category, min level, Faire reputation at which the turn-in stops]. The Faire sets up on the first Friday of the month and is open the Monday after through that Sunday: Elwynn Forest in odd months, Mulgore in even ones.",
+ "_about": "Darkmoon Faire ticket turn-ins on WoW Forever (Wowhead's Forever guide, wowhead.com/forever/guide/darkmoon-faire-event-overview-guide, reviewed for December 2026; Forever's ticket counts differ from Classic Era). Each: [item name, items per turn-in, tickets, NPC, category, min level, Faire reputation cutoff: the quest disappears once you reach it]. The Faire sets up on the first Friday of the month and is open the Monday after through that Sunday: Elwynn Forest in odd months, Mulgore in even ones.",
  "turnins": [
   ["Small Furry Paw", 5, 1, "Yebb Neblegear", "Beast drops", 1, 500],
   ["Torn Bear Pelt", 5, 4, "Yebb Neblegear", "Beast drops", 10, 1100],
   ["Soft Bushy Tail", 5, 8, "Yebb Neblegear", "Beast drops", 20, 1700],
   ["Vibrant Plume", 5, 12, "Yebb Neblegear", "Beast drops", 30, 2500],
-  ["Evil Bat Eye", 10, 20, "Yebb Neblegear", "Beast drops", 40, null],
-  ["Glowing Scorpid Blood", 10, 20, "Yebb Neblegear", "Beast drops", 40, null],
+  ["Evil Bat Eye", 10, 20, "Yebb Neblegear", "Beast drops", 40, 6000],
+  ["Glowing Scorpid Blood", 10, 20, "Yebb Neblegear", "Beast drops", 40, 6000],
   ["Coarse Weightstone", 10, 1, "Kerri Hicks", "Blacksmithing", 1, 500],
   ["Heavy Grinding Stone", 7, 4, "Kerri Hicks", "Blacksmithing", 10, 1100],
   ["Green Iron Bracers", 3, 8, "Kerri Hicks", "Blacksmithing", 20, 1700],
   ["Big Black Mace", 1, 12, "Kerri Hicks", "Blacksmithing", 30, 2500],
-  ["Dense Grinding Stone", 8, 20, "Kerri Hicks", "Blacksmithing", 40, null],
+  ["Dense Grinding Stone", 8, 20, "Kerri Hicks", "Blacksmithing", 40, 6000],
   ["Embossed Leather Boots", 3, 1, "Chronos", "Leatherworking", 1, 500],
   ["Toughened Leather Armor", 3, 4, "Chronos", "Leatherworking", 10, 1100],
   ["Barbaric Harness", 3, 8, "Chronos", "Leatherworking", 20, 1700],
   ["Turtle Scale Leggings", 1, 12, "Chronos", "Leatherworking", 30, 2500],
-  ["Rugged Armor Kit", 8, 20, "Chronos", "Leatherworking", 40, null],
+  ["Rugged Armor Kit", 8, 20, "Chronos", "Leatherworking", 40, 6000],
   ["Copper Modulator", 5, 1, "Rinling", "Engineering", 1, 500],
   ["Whirring Bronze Gizmo", 7, 4, "Rinling", "Engineering", 10, 1100],
   ["Green Firework", 36, 8, "Rinling", "Engineering", 20, 1700],
   ["Mechanical Repair Kit", 6, 12, "Rinling", "Engineering", 30, 2500],
-  ["Thorium Widget", 6, 20, "Rinling", "Engineering", 40, null]
+  ["Thorium Widget", 6, 20, "Rinling", "Engineering", 40, 6000]
  ]
 }

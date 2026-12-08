@@ -390,11 +390,12 @@ function renderDmf() {
       <td class="num">${cellLabel("Tickets / silver", `<span class="rate">${x.rate.toFixed(2)}</span>`)}</td>
       <td class="num">${cellLabel("Turn-in costs", money(x.cost))}</td>
       <td class="num hide-s">${cellLabel("Per ticket", money(x.cost / x.tickets))}</td>
-      <td class="num hide-s">${cellLabel("Level · stops at rep", `${x.lvl} · ${x.stop ? x.stop.toLocaleString() : "never"}`)}</td></tr>`;
+      <td class="num hide-s">${cellLabel("Level · rep cutoff", `${x.lvl} · ${x.stop ? x.stop.toLocaleString() : "none"}`)}</td></tr>`;
   };
   $("#h-dmf .panel-body").innerHTML = `<table class="rows"><tbody>${rows.map(line).join("")}</tbody></table>
-    <p class="empty-note">Each turn-in stops once your Faire reputation reaches its "stops at" number, so the cheap low
-    tiers run out first. Turn-ins need no profession. Tickets can't be sent to other characters.</p>`;
+    <p class="empty-note">Each turn-in gives 100 Faire reputation, and its quest disappears for good at the cutoff (players
+    report a turn-in that would take you past it is refused, and the 5-ticket intro quest gives 50), so the cheap
+    low tiers run out first. Turn-ins need no profession.</p>`;
 }
 
 // ---------------------------------------------------------------- farm
