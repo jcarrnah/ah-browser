@@ -1,4 +1,4 @@
--- Graphics: a preset per character, applied at login, so two clients sharing WTF\Config.wtf stop overwriting each
+-- Graphics: a preset per character, applied at login once you pick one (nothing is changed until then), so two clients sharing WTF\Config.wtf stop overwriting each
 -- other's settings. Also the one-click tests for the "screen goes white" bug, the graphics API kept on DX12, and a
 -- log of every renderer reset. /gfx
 --
@@ -25,8 +25,8 @@ G.presets = {
     { "groundEffectDensity", 256 }, { "groundEffectDist", 500 }, { "groundEffectFade", 500 },
     { "shadowTextureSize", 2048 }, { "shadowNumCascades", 4 }, { "shadowBlendCascades", 1 }, { "shadowSoft", 1 },
     { "weatherDensity", 3 }, { "waterDetail", 3 }, { "refraction", 2 },
-    -- sharpness: render at 1.5x the 4K resolution and scale down
-    { "RenderScale", 1.5 }, { "ResampleAlwaysSharpen", 1 },
+    -- native resolution: 1.5x at 4K is 2.25x the pixels and two clients can't keep up; the slider is per character
+    { "RenderScale", 1 }, { "ResampleAlwaysSharpen", 1 },
     -- the white-out suspects
     { "bloomEnable", 0 }, { "sunShafts", 2 },
   } },
@@ -49,7 +49,7 @@ G.presets = {
     { "useMaxFPSBk", 1 }, { "maxFPSBk", 30 },
   } },
 }
-G.order = { "max", "balanced", "bg", "custom" }
+G.order = { "none", "max", "balanced", "bg", "custom" }
 
 -- one-click bug tests: CVar, value when on, value when off
 G.toggles = {
@@ -107,15 +107,18 @@ local function Store()
   ns.db.gfx = type(ns.db.gfx) == "table" and ns.db.gfx or {}
   local g = ns.db.gfx
   g.resets = type(g.resets) == "table" and g.resets or {}
-  g.api = g.api or "D3D12"
+  if not g.v then g.api, g.v = nil, 2 end -- version 1 saved D3D12 without being asked
   return g
 end
 
 local function Char()
   ns.char.gfx = type(ns.char.gfx) == "table" and ns.char.gfx or {}
   local c = ns.char.gfx
-  c.preset = c.preset or "max"
   c.toggles = type(c.toggles) == "table" and c.toggles or {}
+  if not c.v then -- version 1 gave every character Max Quality without being asked
+    if c.preset == "max" then c.preset = nil end
+    c.v = 2
+  end
   return c
 end
 G.Char = Char
@@ -126,9 +129,9 @@ function G.Target()
   local list = {}
   if c.preset == "custom" then
     for _, e in ipairs(type(c.custom) == "table" and c.custom or {}) do list[#list + 1] = { e[1], e[2] } end
-  else
-    for _, e in ipairs((G.presets[c.preset] or G.presets.max).list) do list[#list + 1] = { e[1], e[2] } end
-  end
+  elseif G.presets[c.preset or ""] then
+    for _, e in ipairs(G.presets[c.preset].list) do list[#list + 1] = { e[1], e[2] } end
+  end -- no preset: the game's own settings
   if c.renderScale then list[#list + 1] = { "RenderScale", c.renderScale } end
   for _, key in ipairs(G.toggleOrder) do
     local t, state = G.toggles[key], c.toggles[key]
@@ -182,6 +185,12 @@ ns.On("PLAYER_REGEN_ENABLED", function()
 end)
 
 function G.SetPreset(key)
+  if key == "none" then
+    Char().preset, Char().renderScale = nil, nil
+    ns.Print("No preset: the game's own settings stay as they are.")
+    if G.OnChange then G.OnChange() end
+    return true
+  end
   if key ~= "custom" and not G.presets[key] then return false end
   local c = Char()
   if key == "custom" and type(c.custom) ~= "table" then
@@ -238,6 +247,7 @@ function G.SetApi(key)
 end
 
 function G.Label(key)
+  if key == nil or key == "none" then return "None (game settings)" end
   return key == "custom" and "Custom" or (G.presets[key] and G.presets[key].label) or tostring(key)
 end
 
@@ -335,7 +345,7 @@ function G.Status()
     parts[#parts + 1] = G.toggles[key].label .. " " .. (G.IsOn(key) and "on" or "off")
   end
   ns.Print(string.format("Preset %s, render scale %s. API %s (chosen %s). %s.", G.Label(c.preset),
-    tostring(Get("RenderScale")), tostring(Get("gxApi")), Store().api, table.concat(parts, ", ")))
+    tostring(Get("RenderScale")), tostring(Get("gxApi")), Store().api or "not set", table.concat(parts, ", ")))
   if G.log.skipped and #G.log.skipped > 0 then
     ns.Print("Not on this client (skipped): " .. table.concat(G.log.skipped, ", "))
   end
@@ -347,7 +357,7 @@ SlashCmdList.LETSGETRICHGFX = function(msg)
   local cmd, arg = msg:match("^(%S*)%s*(.-)$")
   if cmd == "" then
     ns.GraphicsUI.Toggle()
-  elseif G.presets[cmd] or cmd == "custom" then
+  elseif G.presets[cmd] or cmd == "custom" or cmd == "none" then
     G.SetPreset(cmd)
   elseif G.toggles[cmd] and (arg == "on" or arg == "off") then
     G.SetToggle(cmd, arg == "on")
@@ -368,6 +378,6 @@ SlashCmdList.LETSGETRICHGFX = function(msg)
     G.SetRenderScale(tonumber(arg))
     ns.Print("Render scale " .. tostring(Get("RenderScale")) .. ".")
   else
-    ns.Print("/gfx (panel)  max|balanced|bg|custom  glow|sunshafts|ssao on|off  scale 1.5  api dx12|dx11  save  reset  resets  dump  status")
+    ns.Print("/gfx (panel)  max|balanced|bg|custom|none  glow|sunshafts|ssao on|off  scale 1.5  api dx12|dx11  save  reset  resets  dump  status")
   end
 end

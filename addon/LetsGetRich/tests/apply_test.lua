@@ -13,8 +13,18 @@ LetsGetRichDB, LetsGetRichCharDB = nil, nil
 Fire("ADDON_LOADED", "LetsGetRich")
 Fire("PLAYER_LOGIN")
 
-check("default preset is max", G.Char().preset == "max")
-check("max applied", CVars.graphicsViewDistance == "10" and CVars.RenderScale == "1.5")
+check("no preset until chosen", G.Char().preset == nil)
+check("nothing changed at login", CVars.graphicsViewDistance == "0" and CVars.gxApi == "auto")
+
+-- version 1 saved max and D3D12 for everyone: forgotten once
+LetsGetRichDB, LetsGetRichCharDB = { gfx = { api = "D3D12" } }, { gfx = { preset = "max" } }
+Fire("ADDON_LOADED", "LetsGetRich")
+Fire("PLAYER_LOGIN")
+check("old default max dropped", G.Char().preset == nil and LetsGetRichDB.gfx.api == nil and CVars.graphicsViewDistance == "0")
+LetsGetRichDB.gfx.api = "D3D12"
+
+G.SetPreset("max")
+check("max applied", CVars.graphicsViewDistance == "10" and CVars.RenderScale == "1")
 check("unknown CVar skipped", CVars.farclip == nil)
 local skippedFar = false
 for _, n in ipairs(G.log.skipped) do if n == "farclip" then skippedFar = true end end
@@ -29,7 +39,7 @@ check("only changed CVars are set", #SetCalls == 0)
 CVars.graphicsSSAO = "1"
 G.Apply()
 check("one drifted CVar reset", #SetCalls == 1 and SetCalls[1] == "graphicsSSAO" and CVars.graphicsSSAO == "4")
-CVars.RenderScale = "1.50000"
+CVars.RenderScale = "1.00000"
 SetCalls = {}
 G.Apply()
 check("numeric compare", #SetCalls == 0)
@@ -73,6 +83,10 @@ check("custom saved", G.Char().preset == "custom")
 CVars.graphicsViewDistance = "9"
 G.Apply()
 check("custom applied", CVars.graphicsViewDistance == "6")
+SlashCmdList.LETSGETRICHGFX("none")
+CVars.graphicsViewDistance = "3"
+G.Apply()
+check("/gfx none leaves settings alone", G.Char().preset == nil and CVars.graphicsViewDistance == "3")
 
 -- API choice
 G.SetApi("dx11")

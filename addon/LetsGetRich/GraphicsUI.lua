@@ -28,7 +28,7 @@ function UI.Refresh()
   local c = G.Char()
   presetText:SetText(string.format("This character: |cffffd100%s|r", G.Label(c.preset)))
   for key, b in pairs(presetButtons) do
-    if key == c.preset then b:LockHighlight() else b:UnlockHighlight() end
+    if key == (c.preset or "none") then b:LockHighlight() else b:UnlockHighlight() end
   end
   for key, cb in pairs(toggleChecks) do cb:SetChecked(G.IsOn(key)) end
   local rs = tonumber(G.Get("RenderScale")) or 1
@@ -36,7 +36,7 @@ function UI.Refresh()
   scaleSlider:SetValue(rs)
   scaleSlider.updating = false
   scaleText:SetText(string.format("Render scale: %.2f", rs))
-  local chosen = (ns.db.gfx and ns.db.gfx.api) or "D3D12"
+  local chosen = ns.db.gfx and ns.db.gfx.api
   for key, b in pairs(apiButtons) do
     if G.apis[key] == chosen then b:LockHighlight() else b:UnlockHighlight() end
   end
@@ -46,7 +46,7 @@ G.OnChange = UI.Refresh
 
 local function Build()
   frame = CreateFrame("Frame", "LetsGetRichGraphicsFrame", UIParent, "BackdropTemplate")
-  frame:SetSize(420, 330)
+  frame:SetSize(480, 330)
   frame:SetPoint("CENTER")
   frame:SetFrameStrata("DIALOG")
   frame:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
@@ -69,9 +69,10 @@ local function Build()
 
   local x = 18
   for _, key in ipairs(G.order) do
-    local b = Button(frame, G.Label(key), key == "bg" and 120 or 88, function() G.SetPreset(key) end)
+    local w = key == "bg" and 120 or 80
+    local b = Button(frame, key == "none" and "None" or G.Label(key), w, function() G.SetPreset(key) end)
     b:SetPoint("TOPLEFT", x, -64)
-    x = x + (key == "bg" and 120 or 88) + 4
+    x = x + w + 4
     presetButtons[key] = b
   end
   local save = Button(frame, "Save current settings as Custom", 220, function() G.SaveCustom() end)
@@ -117,7 +118,7 @@ local function Build()
   apiButtons.dx11:SetPoint("LEFT", apiButtons.dx12, "RIGHT", 4, 0)
   info = Label(frame)
   info:SetPoint("TOPLEFT", 18, -260)
-  info:SetWidth(384)
+  info:SetWidth(444)
 
   local reset = Button(frame, "Reset renderer (gxRestart)", 200, function() G.ResetRenderer() end)
   reset:SetPoint("BOTTOMLEFT", 18, 18)

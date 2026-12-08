@@ -16,7 +16,8 @@ local S = {}
 ns.Share = S
 
 local HISTORY_MAX = 200 -- Crafter's Journal's History.MAX
-local BATCH = 4000      -- Auctionator lines per frame
+local BUDGET_MS = 3     -- Auctionator merging per frame: ~140k entries spread thin, not 35 frames of 4000
+local CHECK_EVERY = 50  -- lines between clock checks
 local report = {}       -- what the last load took, for /lgr
 
 ---------------------------------------------------------------- Auctionator
@@ -88,12 +89,13 @@ local function MyScanTime()
   return best
 end
 
--- packed = "key\tm\tdays\n..." ; runs a slice per frame, then done(changed, total)
+-- packed = "key\tm\tdays\n..." ; runs a few milliseconds per frame, then done(changed, total)
+local Clock = debugprofilestop or function() return os.clock() * 1000 end
 function S.ApplyAuctionator(db, packed, sharedWins, done)
   local pos, changed, total = 1, 0, 0
   local function Step()
-    local n = 0
-    while pos <= #packed and n < BATCH do
+    local n, stopAt = 0, Clock() + BUDGET_MS
+    while pos <= #packed and (n == 0 or n % CHECK_EVERY ~= 0 or Clock() < stopAt) do
       local stop = packed:find("\n", pos, true) or (#packed + 1)
       local key, m, cells = packed:sub(pos, stop - 1):match("^([^\t]+)\t(%d+)\t(.*)$")
       if key then
