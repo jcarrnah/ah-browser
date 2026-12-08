@@ -124,6 +124,7 @@ local function Build()
   reset:SetPoint("BOTTOMLEFT", 18, 18)
   local log = Button(frame, "Reset log", 90, function() G.ResetSummary() end)
   log:SetPoint("LEFT", reset, "RIGHT", 4, 0)
+  frame:Hide() -- new frames start shown: without this the first /gfx "toggled" it closed
 end
 
 function UI.Toggle()
