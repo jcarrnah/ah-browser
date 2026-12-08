@@ -16,7 +16,7 @@ ADDON = r"C:\BNET\World of Warcraft\_forever_\Interface\AddOns\QuestieDB"
 FIELDS = {
     "Npc": {"name": 1, "minLevel": 4, "maxLevel": 5, "rank": 6, "spawns": 7, "waypoints": 8, "zoneID": 9, "friendlyToFaction": 13},
     "Object": {"name": 1, "spawns": 4, "zoneID": 5},
-    "Item": {"name": 1, "npcDrops": 2, "objectDrops": 3, "itemDrops": 4, "class": 12, "subClass": 13},
+    "Item": {"name": 1, "npcDrops": 2, "objectDrops": 3, "itemDrops": 4, "requiredLevel": 10, "class": 12, "subClass": 13},
 }
 
 

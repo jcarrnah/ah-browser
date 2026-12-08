@@ -346,31 +346,32 @@ def parse_link(link):
 
 
 def bis_names(bis):
-    """{item id: [name, quality]} for the items on the BiS lists: the site's item details first, then QuestieDB
-    (tools/questie.py, in the game folder) for items nobody has listed."""
+    """{item id: [name, quality, required level]} for the items on the BiS lists: the site's item details first,
+    then QuestieDB (tools/questie.py, in the game folder) for items nobody has listed, and for every required level."""
     ids = {abs(int(i)) for specs in bis.values() for slots in (specs or {}).values()
            for lst in (slots or {}).values() for i in as_list(lst) if str(i).lstrip("-").isdigit()}
     meta = load(os.path.join(DATA, "items-meta.json"), {})
-    out, rest = {}, []
+    out = {}
     for i in ids:
         v = meta.get(str(i))
         if isinstance(v, str) and v.split("|", 1)[0]:
             f = v.split("|")
-            out[str(i)] = [f[0], int(f[1]) if len(f) > 1 and f[1].isdigit() else 1]
-        else:
-            rest.append(i)
-    if rest:
-        try:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            import questie
-            db = questie.DB()
-            for i in rest:
-                r = db.get("Item", i, "name")
-                if r and r.get("name"):
-                    out[str(i)] = [r["name"], None]
-        except Exception as e:   # no QuestieDB: the site shows those as "item 12345"
-            print("QuestieDB not read for item names:", e)
-    return out
+            out[str(i)] = [f[0], int(f[1]) if len(f) > 1 and f[1].isdigit() else 1,
+                           int(f[3]) if len(f) > 3 and f[3].isdigit() else None]
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import questie
+        db = questie.DB()
+        for i in ids:
+            r = db.get("Item", i, "name", "requiredLevel") if "requiredLevel" in questie.FIELDS["Item"] else None
+            if not r:
+                continue
+            o = out.setdefault(str(i), [r.get("name") or "", None, None])
+            if o[2] is None and r.get("requiredLevel"):
+                o[2] = r["requiredLevel"]
+    except Exception as e:   # no QuestieDB: names from the site only, no levels
+        print("QuestieDB not read for item names:", e)
+    return {k: v for k, v in out.items() if v[0]}
 
 
 def write_characters(wow):
@@ -388,8 +389,10 @@ def write_characters(wow):
             gear = c.get("gear") or {}
             items = gear.items() if isinstance(gear, dict) else enumerate(gear, 1)
             done = c.get("completed") or ""
+            # Forever names are "First Surname": the game hands the surname back as the realm
+            full = " ".join(x for x in (c.get("name"), c.get("realm")) if x)
             chars[guid] = {
-                "guid": guid, "name": c.get("name"), "realm": c.get("realm"), "class": c.get("class"),
+                "guid": guid, "name": full, "realm": c.get("realm"), "class": c.get("class"),
                 "race": c.get("race"), "faction": c.get("faction"), "level": c.get("level"), "zone": c.get("zone"),
                 "money": c.get("money"), "t": c.get("t"),
                 "gear": {str(k): parse_link(v) for k, v in items if isinstance(v, str) and parse_link(v)},
