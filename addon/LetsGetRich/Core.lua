@@ -47,10 +47,13 @@ SlashCmdList.LETSGETRICH = function(msg)
   msg = (msg or ""):lower():match("^%s*(.-)%s*$")
   if msg == "items" then
     ns.Items.Status()
+  elseif msg == "items off" or msg == "items on" then
+    ns.db.itemsOff = msg == "items off" or nil
+    ns.Print(ns.db.itemsOff and "Item lookups off (on this account)." or "Item lookups on: they start at the next login.")
   elseif msg == "share" or msg == "" then
     ns.Share.Status()
   else
-    ns.Print("/lgr - what the last /reload took from your other account   /lgr items - item details for the site   /gfx - graphics")
+    ns.Print("/lgr - what the last /reload took from your other account   /lgr items [on|off] - item details for the site   /gfx - graphics")
   end
 end
 

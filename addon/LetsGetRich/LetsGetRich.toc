@@ -10,8 +10,10 @@
 ## OptionalDeps: Auctionator, CraftersJournal, OneForAll
 ## AddonCompartmentFunc: LetsGetRich_OnAddonCompartmentClick
 
-# Shared.lua is written by auctionator-sync after every merge (not in git); the addon works without it.
+# Shared.lua is written by auctionator-sync after every merge, Known.lua by tools/ahsnap.py (not in git);
+# the addon works without them.
 Shared.lua
+Known.lua
 Core.lua
 Share.lua
 Items.lua

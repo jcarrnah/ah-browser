@@ -3,3 +3,4 @@ __pycache__/
 .wrangler/
 site/data/
 addon/LetsGetRich/Shared.lua
+addon/LetsGetRich/Known.lua

@@ -337,6 +337,20 @@ def migrate_legacy(realms_index):
         realms_index.pop(old, None)
 
 
+def write_known(known):
+    """addon/LetsGetRich/Known.lua: the item IDs the site already has, so the addon doesn't ask the game again
+    (every lookup it makes sets off work in the other addons: it stuttered on an account that knew few)."""
+    path = os.path.join(ROOT, "addon", "LetsGetRich", "Known.lua")
+    ids = ",".join(sorted(known, key=lambda k: int(k) if k.isdigit() else 0))
+    text = ("-- Written by tools/ahsnap.py: item IDs the AH Browser site already has. Don't edit.\n"
+            'LetsGetRichKnown = "%s"\n' % ids)
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    except OSError as e:
+        print("Couldn't write %s: %s" % (path, e))
+
+
 def ingest(wow, quiet=False):
     scans, meta_raw = collect(wow)
     if not scans:
@@ -349,6 +363,7 @@ def ingest(wow, quiet=False):
         if isinstance(v, str) and v.split("|", 1)[0]:
             known[k] = v
     save(meta_path, known)
+    write_known(known)
     meta = {k: parse_item(v) for k, v in known.items()}
 
     realms_index = {r["key"]: r for r in load(os.path.join(DATA, "realms.json"), [])}

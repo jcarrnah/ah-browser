@@ -1,14 +1,17 @@
 -- Items: item details (name, quality, level, type, icon...) for the AH Browser site. The prices come from
 -- Crafter's Journal's scans (tools/ahsnap.py reads them); the site needs the names, which only the game knows
--- (WoW Forever has custom items). After login, this quietly looks up every item in the latest scan that it
--- hasn't seen yet, a few per tick, and saves them in LetsGetRichDB.items (written at /reload or logout).
+-- (WoW Forever has custom items). After login, this quietly looks up the items in the scans that the site
+-- doesn't have yet (Known.lua, written by tools/ahsnap.py, lists the ones it has), a few a second and never in
+-- combat, and saves them in LetsGetRichDB.items (written at /reload or logout). Each lookup of an item the
+-- client hasn't cached makes the server answer with GET_ITEM_INFO_RECEIVED, which other addons react to:
+-- 80 a second for thousands of items stuttered the game, so it's slow and asks for each item only once.
 --   items["itemID"] = "name|quality|itemLevel|reqLevel|type|subtype|equipLoc|icon|vendorPrice|stack|classID|subclassID"
 -- (the same format AHSnap used, so tools/ahsnap.py reads both)
 local _, ns = ...
 local I = {}
 ns.Items = I
 
-local PER_TICK, TICK, PASSES = 40, 0.5, 3
+local PER_TICK, TICK, PASSES = 4, 1, 3
 local GetInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 local queue, pos, pass, added, started = {}, 1, 1, 0, false
 
@@ -25,14 +28,27 @@ function I.Describe(id)
     Clean(icon), Clean(sell), Clean(stack), Clean(classID), Clean(subclassID) }, "|")
 end
 
--- item IDs in Crafter's Journal's scans that we have no details for
-function I.Missing(items)
+local function KnownSet()
+  local set = {}
+  if type(LetsGetRichKnown) == "string" then
+    for id in LetsGetRichKnown:gmatch("%d+") do set[id] = true end
+  end
+  LetsGetRichKnown = nil
+  return set
+end
+
+-- item IDs in Crafter's Journal's scans that we have no details for, the site doesn't have, and the game
+-- didn't answer for before
+function I.Missing(items, skip)
+  skip = skip or {}
+  local failed = type(ns.db.itemsFailed) == "table" and ns.db.itemsFailed or {}
   local out = {}
   local scans = type(CraftersJournalDB) == "table" and type(CraftersJournalDB.scans) == "table" and CraftersJournalDB.scans or {}
   for _, scan in pairs(scans) do
     for id in pairs(type(scan) == "table" and type(scan.items) == "table" and scan.items or {}) do
       id = tonumber(id)
-      if id and not items[tostring(id)] then out[#out + 1] = id end
+      local k = id and tostring(id)
+      if k and not items[k] and not skip[k] and not failed[k] then skip[k] = true; out[#out + 1] = id end
     end
   end
   table.sort(out)
@@ -40,6 +56,8 @@ function I.Missing(items)
 end
 
 local function Tick()
+  if ns.db.itemsOff then I.done = true; return end
+  if InCombatLockdown and InCombatLockdown() then return ns.After(5, Tick) end
   local items = ns.db.items
   local retry = {}
   local n = 0
@@ -58,14 +76,19 @@ local function Tick()
     queue, pos, pass, I.retry = I.retry, 1, pass + 1, {}
     return ns.After(5, Tick)
   end
+  -- never answered: don't ask again in later sessions
+  ns.db.itemsFailed = type(ns.db.itemsFailed) == "table" and ns.db.itemsFailed or {}
+  for _, id in ipairs(I.retry or {}) do ns.db.itemsFailed[tostring(id)] = true end
+  I.retry = {}
   I.done = true
 end
 
 function I.Start()
   if started then return end
   started = true
+  if ns.db.itemsOff then I.done = true; return end
   ns.db.items = type(ns.db.items) == "table" and ns.db.items or {}
-  queue, pos, pass = I.Missing(ns.db.items), 1, 1
+  queue, pos, pass = I.Missing(ns.db.items, KnownSet()), 1, 1
   if #queue > 0 then Tick() else I.done = true end
 end
 
