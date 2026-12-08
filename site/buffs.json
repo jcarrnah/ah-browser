@@ -7,7 +7,7 @@
     {
      "name": "Core",
      "core": true,
-     "note": "One of each per raid. Same-type elixirs don't stack: only the strongest counts.",
+     "note": "One agility and one strength elixir, one attack power buff, food, stone, tea and a healing potion.",
      "items": [
       "Elixir of the Mongoose",
       "Juju Power",
@@ -21,31 +21,48 @@
     },
     {
      "name": "Swap-ins",
-     "note": "Cheaper or alternative picks for the same slot: Greater Agility/Strength before Mongoose/Juju Power, Juju Might instead of Firewater, the agility steak instead of the salmon.",
+     "note": "Greater Agility and Greater Strength until you upgrade to Mongoose and Juju Power. Attack power: one of Winterfall Firewater, Juju Might or Distilled Firewater. Swiftstrike Steak instead of the salmon if you're balling (about the same in sims).",
      "items": [
       "Elixir of Greater Agility",
       "Elixir of Greater Strength",
       "Juju Might",
+      "Distilled Firewater",
       "Swiftstrike Steak",
-      "Grilled Squid",
-      "Elemental Sharpening Stone",
       "Major Discolored Healing Potion"
      ]
     },
     {
-     "name": "Raid night extras",
+     "name": "Flasks",
+     "note": "The Natural flasks only work in Hyjal, it looks like.",
      "items": [
       "Flask of the Titans",
-      "R.O.I.D.S.",
-      "Ground Scorpok Assay",
-      "Spirit of Zanza",
-      "Rumsey Rum Black Label"
+      "Flask of Natural Precision",
+      "Flask of Natural Aggression",
+      "Flask of Natural Accuracy",
+      "Flask of Natural Swiftness"
      ]
     },
     {
-     "name": "Blasted Lands turn-in materials",
-     "note": "Turned in in the Blasted Lands for R.O.I.D.S., Ground Scorpok Assay and the other buffs.",
+     "name": "Damage potions",
+     "note": "Major Frenzy for single target; Dragonfire and Caustic Smog for groups. They share the cooldown with healing potions.",
      "items": [
+      "Major Frenzy Potion",
+      "Dragonfire Potion",
+      "Caustic Smog Potion"
+     ]
+    },
+    {
+     "name": "Explosives",
+     "items": [
+      "SAF-T Clever Dynamite"
+     ]
+    },
+    {
+     "name": "Blasted Lands turn-ins",
+     "note": "R.O.I.D.S. and Ground Scorpok Assay come from turning these in.",
+     "items": [
+      "R.O.I.D.S.",
+      "Ground Scorpok Assay",
       "Snickerfang Jowl",
       "Blasted Boar Lung",
       "Scorpok Pincer",
@@ -54,45 +71,28 @@
      ]
     },
     {
-     "name": "Damage potions",
-     "note": "Shares the cooldown with healing potions. Check in game which is the single-target one and which hit an area.",
+     "name": "Poisons",
+     "note": "You make these. Usually Instant Poison VI on the main hand and Deadly Poison IV on the off hand; keep them refreshed.",
      "items": [
-      "Major Frenzy Potion",
-      "Superior Frenzy Potion",
-      "Potion of Venomous Blood",
-      "Potion of Elemental Purging"
+      "Instant Poison VI",
+      "Deadly Poison IV"
      ]
     },
     {
-     "name": "Explosives (no Engineering needed)",
+     "name": "Protection",
+     "note": "As the fight needs.",
      "items": [
-      "Ez-Thro Dynamite II",
-      "EZ-Thro Thorium Grenade",
-      "EZ-Thro Dark Bomb"
-     ]
-    },
-    {
-     "name": "Survival",
-     "items": [
+      "Greater Nature Protection Potion",
+      "Greater Shadow Protection Potion",
       "Free Action Potion",
-      "Limited Invulnerability Potion",
-      "Swiftness Potion",
-      "Heavy Runecloth Bandage"
-     ]
-    },
-    {
-     "name": "Resistances",
-     "note": "Whatever the fight needs.",
-     "items": [
+      "Elixir of Greater Fortitude",
       "Greater Fire Protection Potion",
       "Greater Frost Protection Potion",
-      "Greater Shadow Protection Potion",
-      "Greater Nature Protection Potion",
       "Greater Arcane Protection Potion"
      ]
     }
    ],
-   "source": "Rogue Raid Checklist for WoW Forever (Melee dps consumes), YouTube"
+   "source": "your checklist (WoW Forever melee consumables)"
   },
   "mage": {
    "label": "Mage",
