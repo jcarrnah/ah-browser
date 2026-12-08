@@ -1,41 +1,151 @@
 {
-  "_about": "Default buff lists per class, by item name, in groups. The site lets each browser add or remove items on top of these. core = what the kit price adds up (one of each).",
-  "kits": {
-    "rogue": {
-      "label": "Rogue",
-      "groups": [
-        { "name": "Core", "core": true, "items": [
-          "Elixir of the Mongoose", "Winterfall Firewater", "Juju Power", "Juju Might",
-          "Grilled Squid", "Smoked Desert Dumplings", "Elemental Sharpening Stone", "Dense Sharpening Stone",
-          "Rumsey Rum Black Label" ] },
-        { "name": "Raid night extras", "items": [
-          "Flask of the Titans", "Ground Scorpok Assay", "R.O.I.D.S.", "Spirit of Zanza",
-          "Elixir of Fortitude", "Elixir of Greater Agility" ] },
-        { "name": "Survival", "items": [
-          "Major Healing Potion", "Thistle Tea", "Free Action Potion", "Limited Invulnerability Potion",
-          "Swiftness Potion", "Heavy Runecloth Bandage", "Greater Stoneshield Potion" ] },
-        { "name": "Explosives", "items": [ "Thorium Grenade", "Goblin Sapper Charge", "Dense Dynamite" ] },
-        { "name": "Resistances", "items": [
-          "Greater Fire Protection Potion", "Greater Frost Protection Potion", "Greater Shadow Protection Potion",
-          "Greater Nature Protection Potion", "Greater Arcane Protection Potion" ] }
-      ]
+ "_about": "Default buff lists per class, by item name, in groups. The site lets each browser add or remove items on top of these. core = what the kit price adds up (one of each).",
+ "kits": {
+  "rogue": {
+   "label": "Rogue",
+   "groups": [
+    {
+     "name": "Core",
+     "core": true,
+     "note": "One of each per raid. Same-type elixirs don't stack: only the strongest counts.",
+     "items": [
+      "Elixir of the Mongoose",
+      "Juju Power",
+      "Winterfall Firewater",
+      "Poached Sunscale Salmon",
+      "Dragonbreath Chili",
+      "Dense Sharpening Stone",
+      "Thistle Tea",
+      "Major Healing Potion"
+     ]
     },
-    "mage": {
-      "label": "Mage",
-      "groups": [
-        { "name": "Core", "core": true, "items": [
-          "Greater Arcane Elixir", "Elixir of Frost Power", "Greater Firepower Elixir", "Brilliant Wizard Oil",
-          "Runn Tum Tuber Surprise", "Nightfin Soup", "Mageblood Potion" ] },
-        { "name": "Raid night extras", "items": [
-          "Flask of Supreme Power", "Flask of Distilled Wisdom", "Cerebral Cortex Compound", "Spirit of Zanza",
-          "Elixir of the Sages", "Elixir of Greater Intellect", "Wizard Oil" ] },
-        { "name": "Mana and survival", "items": [
-          "Major Mana Potion", "Superior Mana Potion", "Dark Rune", "Demonic Rune", "Major Healing Potion",
-          "Major Rejuvenation Potion", "Free Action Potion", "Limited Invulnerability Potion" ] },
-        { "name": "Resistances", "items": [
-          "Greater Fire Protection Potion", "Greater Frost Protection Potion", "Greater Shadow Protection Potion",
-          "Greater Nature Protection Potion", "Greater Arcane Protection Potion" ] }
-      ]
+    {
+     "name": "Swap-ins",
+     "note": "Cheaper or alternative picks for the same slot: Greater Agility/Strength before Mongoose/Juju Power, Juju Might instead of Firewater, the agility steak instead of the salmon.",
+     "items": [
+      "Elixir of Greater Agility",
+      "Elixir of Greater Strength",
+      "Juju Might",
+      "Swiftstrike Steak",
+      "Grilled Squid",
+      "Elemental Sharpening Stone",
+      "Major Discolored Healing Potion"
+     ]
+    },
+    {
+     "name": "Raid night extras",
+     "items": [
+      "Flask of the Titans",
+      "R.O.I.D.S.",
+      "Ground Scorpok Assay",
+      "Spirit of Zanza",
+      "Rumsey Rum Black Label"
+     ]
+    },
+    {
+     "name": "Blasted Lands turn-in materials",
+     "note": "Turned in in the Blasted Lands for R.O.I.D.S., Ground Scorpok Assay and the other buffs.",
+     "items": [
+      "Snickerfang Jowl",
+      "Blasted Boar Lung",
+      "Scorpok Pincer",
+      "Vulture Gizzard",
+      "Basilisk Brain"
+     ]
+    },
+    {
+     "name": "Damage potions",
+     "note": "Shares the cooldown with healing potions. Check in game which is the single-target one and which hit an area.",
+     "items": [
+      "Major Frenzy Potion",
+      "Superior Frenzy Potion",
+      "Potion of Venomous Blood",
+      "Potion of Elemental Purging"
+     ]
+    },
+    {
+     "name": "Explosives (no Engineering needed)",
+     "items": [
+      "Ez-Thro Dynamite II",
+      "EZ-Thro Thorium Grenade",
+      "EZ-Thro Dark Bomb"
+     ]
+    },
+    {
+     "name": "Survival",
+     "items": [
+      "Free Action Potion",
+      "Limited Invulnerability Potion",
+      "Swiftness Potion",
+      "Heavy Runecloth Bandage"
+     ]
+    },
+    {
+     "name": "Resistances",
+     "note": "Whatever the fight needs.",
+     "items": [
+      "Greater Fire Protection Potion",
+      "Greater Frost Protection Potion",
+      "Greater Shadow Protection Potion",
+      "Greater Nature Protection Potion",
+      "Greater Arcane Protection Potion"
+     ]
     }
+   ],
+   "source": "Rogue Raid Checklist for WoW Forever (Melee dps consumes), YouTube"
+  },
+  "mage": {
+   "label": "Mage",
+   "groups": [
+    {
+     "name": "Core",
+     "core": true,
+     "items": [
+      "Greater Arcane Elixir",
+      "Elixir of Frost Power",
+      "Greater Firepower Elixir",
+      "Brilliant Wizard Oil",
+      "Runn Tum Tuber Surprise",
+      "Nightfin Soup",
+      "Mageblood Potion"
+     ]
+    },
+    {
+     "name": "Raid night extras",
+     "items": [
+      "Flask of Supreme Power",
+      "Flask of Distilled Wisdom",
+      "Cerebral Cortex Compound",
+      "Spirit of Zanza",
+      "Elixir of the Sages",
+      "Elixir of Greater Intellect",
+      "Wizard Oil"
+     ]
+    },
+    {
+     "name": "Mana and survival",
+     "items": [
+      "Major Mana Potion",
+      "Superior Mana Potion",
+      "Dark Rune",
+      "Demonic Rune",
+      "Major Healing Potion",
+      "Major Rejuvenation Potion",
+      "Free Action Potion",
+      "Limited Invulnerability Potion"
+     ]
+    },
+    {
+     "name": "Resistances",
+     "items": [
+      "Greater Fire Protection Potion",
+      "Greater Frost Protection Potion",
+      "Greater Shadow Protection Potion",
+      "Greater Nature Protection Potion",
+      "Greater Arcane Protection Potion"
+     ]
+    }
+   ]
   }
+ }
 }

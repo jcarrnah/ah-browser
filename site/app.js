@@ -259,7 +259,7 @@ function kitGroups(id) {
   const kit = state.buffs.kits[id];
   const ed = state.kitEdits[id] || { add: [], remove: [] };
   const removed = new Set(ed.remove || []);
-  const groups = kit.groups.map((g) => ({ name: g.name, core: !!g.core, items: g.items.filter((n) => !removed.has(n)) }));
+  const groups = kit.groups.map((g) => ({ name: g.name, core: !!g.core, note: g.note, items: g.items.filter((n) => !removed.has(n)) }));
   const added = (ed.add || []).filter((n) => !removed.has(n));
   if (added.length) groups.push({ name: "Added", core: true, items: added });
   return groups.filter((g) => g.items.length);
@@ -307,6 +307,7 @@ function renderBuffs() {
   $("#kits").innerHTML = ids.map((id) => {
     const c = kitCost(id);
     const groups = kitGroups(id).map((g) => `<p class="kit-group">${esc(g.name)}${g.core ? "" : ' <span class="muted">· not in the kit price</span>'}</p>
+      ${g.note ? `<p class="kit-note">${esc(g.note)}</p>` : ""}
       <table class="rows"><tbody>${g.items.map((n) => {
         const r = state.byName.get(n);
         const rm = `<td class="star-col"><button type="button" class="rm" data-kit="${id}" data-kit-rm="${esc(n)}" aria-label="Remove ${esc(n)}">×</button></td>`;
@@ -320,7 +321,7 @@ function renderBuffs() {
     return `<div class="panel kit" id="kit-${id}">
       <div class="panel-head"><h2>${esc(state.buffs.kits[id].label)}</h2>
         <span class="kit-total">Core kit ${money(c.total)} <span class="muted">· ${c.listed} of ${c.count} listed</span></span></div>
-      <div class="panel-body">${groups}
+      <div class="panel-body">${state.buffs.kits[id].source ? `<p class="kit-note">From: ${esc(state.buffs.kits[id].source)}</p>` : ""}${groups}
         <form class="kit-add" data-kit="${id}"><input list="all-names" placeholder="Add an item to the ${esc(state.buffs.kits[id].label)} list" aria-label="Add an item">
           <button type="submit">Add</button></form>
         ${(state.kitEdits[id]?.add?.length || state.kitEdits[id]?.remove?.length) ? `<button type="button" class="kit-reset" data-kit-reset="${id}">Back to the default list</button>` : ""}

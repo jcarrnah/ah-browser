@@ -254,3 +254,4 @@ a.map:hover { background: #3a2c12; }
 .spots { margin: 8px 0 2px; padding-left: 18px; color: var(--ink-2); font-size: 13px; }
 .spots li { margin: 2px 0; }
 .spots b { color: var(--ink); font-weight: 600; }
+.kit-note { margin: 0 0 4px; color: var(--ink-3); font-size: 12.5px; }
