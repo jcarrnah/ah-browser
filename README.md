@@ -64,7 +64,12 @@ database in the game folder (`tools/questie.py` reads it); rerun it after Questi
 **Character page**: each character's gear against OneForAll's pre-raid BiS list for a spec (guessed from your gear,
 changeable), the upgrades ranked above it with where they come from (AH price, dungeon boss, quest reward), and the
 dungeons around your level with their quests marked done / in your log / can take, and the upgrades that drop there.
-`luajit tools\dungeons.lua` rebuilds `site/dungeons.json` from OneForAll's dungeon files after OneForAll updates.
+Each slot also shows its enchant against OneForAll's BiS enchant. **Farm plan** ranks the dungeons you can run by the
+chance a clear drops an upgrade (OneForAll's drop chances; 10% assumed where it has none), weighted by how far each
+item moves you up the list; a dungeon's plan page lists its upgrades by boss with drop chances, its quests with how far
+along each prerequisite chain you are (Wowhead Forever links), and the keys it needs.
+`luajit tools\dungeons.lua` rebuilds `site/dungeons.json` and `site/enchants.json` from OneForAll's data files after
+OneForAll updates.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.

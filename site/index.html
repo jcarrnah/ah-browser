@@ -193,6 +193,10 @@
       <div class="panel-head"><h2>Gear and upgrades</h2><span class="hint">Your gear against OneForAll's pre-raid BiS list for the spec (level 60 gear); upgrades = items ranked higher that you can wear within 3 levels, with where to get them</span></div>
       <div class="panel-body"></div>
     </div>
+    <div class="panel" id="c-plan" hidden>
+      <div class="panel-head"><h2>Farm plan</h2><span class="hint">Where a run is most likely to drop an upgrade for this spec</span><a class="more" href="#v=plan">All dungeons ›</a></div>
+      <div class="panel-body"></div>
+    </div>
     <div class="panel" id="c-dungeons">
       <div class="panel-head"><h2>Dungeons</h2><span class="hint">Quests: ✓ done · ▶ in your log · ○ can take · later = level too low</span>
         <label class="check" style="margin-left:auto"><input id="c-alld" type="checkbox"> All levels</label></div>
@@ -202,6 +206,13 @@
       <div class="panel-head"><h2>Quest log</h2></div>
       <div class="panel-body"></div>
     </div>
+  </section>
+
+  <!-- Farm plan: dungeons ranked for one character's upgrades, or one dungeon's upgrades, quests and chains -->
+  <section id="plan" class="view" hidden>
+    <button id="p-back" type="button" class="link">‹ Back</button>
+    <div class="item-head"><div><h1 id="p-name"></h1><p id="p-meta" class="muted"></p></div></div>
+    <div id="p-body"></div>
   </section>
 
   <!-- One item -->

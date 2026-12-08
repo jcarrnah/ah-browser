@@ -301,3 +301,15 @@ a.map:hover { background: #3a2c12; }
 .dng .qs .later { color: var(--ink-3); }
 .dng .up { color: var(--good); font-size: 12px; margin-left: 6px; }
 .pill { font-size: 12px; color: var(--ink-3); }
+.ench { display: block; font-size: 12px; color: var(--ink-3); margin-top: 1px; }
+.ench.ok { color: var(--good); }
+.plan-qs > li { margin: 8px 0; }
+.chain { margin: 4px 0 2px 22px; }
+.chain ol { list-style: none; padding: 0; margin: 4px 0 0; font-size: 12.5px; }
+.chain li { margin: 2px 0; color: var(--ink-2); }
+.chain li.done { color: var(--ink-3); }
+.chain li.log { color: var(--accent); }
+a.pill { text-decoration: none; border: 1px dashed var(--line); border-radius: 4px; padding: 0 5px; }
+a.pill:hover { border-color: var(--line-2); color: var(--accent); }
+#plan .qs { list-style: none; padding-left: 0; }
+#plan .qs .st { display: inline-block; width: 18px; text-align: center; }

@@ -94,6 +94,7 @@ function C.Save(atLogout)
   if new.completed == "" and old.completed then new.completed = old.completed end
   if atLogout and old.quests then new.quests = old.quests end
   if atLogout and not new.zone then new.zone = old.zone end
+  if atLogout and (new.money or 0) == 0 and old.money then new.money = old.money end
   ns.db.chars[guid] = new
   if class then
     ns.db.bis = type(ns.db.bis) == "table" and ns.db.bis or {}

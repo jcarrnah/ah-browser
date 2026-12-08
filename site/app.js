@@ -561,6 +561,7 @@ const PAIR = { finger1: 12, finger2: 11, trinket1: 14, trinket2: 13 };   // the 
 
 async function loadChars() {
   if (!state.chars) state.chars = await getJSON("data/characters.json").catch(() => ({ chars: [], bis: {}, names: {} }));
+  if (!state.enchants) state.enchants = await getJSON("enchants.json").catch(() => ({ bis: {}, info: {}, text: {} }));
   if (!state.dungeons) {
     state.dungeons = (await getJSON("dungeons.json").catch(() => ({ dungeons: [] }))).dungeons;
     // item id -> where it comes from: [{ d: dungeon, boss } | { d, quest } | { d, trash: true }]
@@ -649,6 +650,159 @@ function whereFrom(id, c) {
   return out;
 }
 
+// Wowhead's Forever pages (they open in a browser; only scripts are refused)
+const whf = (type, id) => `https://www.wowhead.com/forever/${type}=${id}`;
+const whA = (type, id, text) => `<a href="${whf(type, id)}" target="_blank" rel="noopener">${esc(text)}</a>`;
+
+// a slot's enchant against the spec's BiS enchant: html, or "" when the slot has no BiS enchant
+function enchantLine(c, spec, x) {
+  const want = state.enchants.bis?.[c.class]?.[spec]?.[x.slot];
+  if (!want || !x.worn) return "";
+  const have = x.worn[3] || 0;
+  const info = state.enchants.info[want] || {};
+  const name = info.name || info.text || `enchant ${want}`;
+  if (have === want) return `<span class="ench ok">✓ ${esc(info.text || name)}</span>`;
+  const now = have ? esc(state.enchants.text[have] || `enchant ${have}`) : "no enchant";
+  return `<span class="ench">${now} → ${info.spell ? whA("spell", info.spell, name) : esc(name)}${info.text && info.name ? ` <span class="muted">(${esc(info.text)})</span>` : ""}</span>`;
+}
+
+// how much one item would improve the character: the best slot it fits, by how far up the list it moves you
+// (0..1: from the bottom of the list or an empty slot to its BiS = 1); null when it's no upgrade
+function itemGain(c, spec, id, high) {
+  if (!high && itemReq(id) > (c.level || 60) + SOON) return null;
+  let best = null;
+  for (const [inv, slot] of GEAR_SLOTS) {
+    const list = bisList(c, spec, slot);
+    const at = list.indexOf(id);
+    if (at < 0) continue;
+    if (PAIR[slot] && c.gear[PAIR[slot]]?.[0] === id) continue;
+    const worn = c.gear[inv]?.[0];
+    const cur = worn != null && list.includes(worn) ? list.indexOf(worn) : list.length;
+    if (at >= cur) continue;
+    const gain = (cur - at) / list.length;
+    if (!best || gain > best.gain) best = { gain, slot, rank: at, size: list.length };
+  }
+  return best;
+}
+
+const ASSUMED = 10;   // % when OneForAll has no drop chance for a boss item
+// every dungeon you can run, ranked by expected upgrade per run: [{ d, exp, any, loot: [...], quests: [...] }]
+function farmPlan(c, spec, high) {
+  const done = new Set(c.completed || []);
+  const lvl = c.level || 1;
+  const out = [];
+  for (const d of state.dungeons) {
+    const lo = +((d.level || "").match(/\d+/) || [0])[0];
+    if (lo > lvl + 2) continue;
+    const loot = [];
+    for (const b of d.bosses || []) for (const l of b.loot || []) {
+      const g = itemGain(c, spec, l[0], high);
+      if (g) loot.push({ id: l[0], name: l[1], q: l[3], boss: b.name, npc: b.npcID, rare: b.rare, chance: l[4] === false ? null : l[4], ...g });
+    }
+    for (const l of d.trash || []) {
+      const g = itemGain(c, spec, l[0], high);
+      if (g && l[4] !== false && l[4] >= 1) loot.push({ id: l[0], name: l[1], q: l[3], boss: "trash", chance: l[4], ...g });
+    }
+    const quests = (d.quests || []).filter((q) => (!q.faction || q.faction === c.faction) && !done.has(q.id)).flatMap((q) =>
+      (q.rewardItems || []).map((l) => ({ q, id: l[0], name: l[1], qual: l[2], g: itemGain(c, spec, l[0], high) })).filter((x) => x.g));
+    let exp = 0, none = 1;
+    for (const x of loot) {
+      const p = (x.chance ?? ASSUMED) / 100;
+      exp += p * x.gain;
+      none *= 1 - p;
+    }
+    if (!loot.length && !quests.length) continue;
+    out.push({ d, exp, any: 1 - none, loot: loot.sort((a, b) => b.gain * (b.chance ?? ASSUMED) - a.gain * (a.chance ?? ASSUMED)), quests,
+      bis: loot.filter((x) => x.rank === 0).length + quests.filter((x) => x.g.rank === 0).length });
+  }
+  return out.sort((a, b) => (b.exp + 0.3 * b.quests.reduce((s, x) => s + x.g.gain, 0)) - (a.exp + 0.3 * a.quests.reduce((s, x) => s + x.g.gain, 0)));
+}
+
+// a quest's prerequisite chain against the finished quests: { steps, done, total, next }
+function chainOf(q, c) {
+  if (!q.chain?.length) return null;
+  const finished = new Set(c.completed || []);
+  const inLog = new Set((c.quests || []).map((x) => x.id));
+  const steps = q.chain.map((st) => ({ ...st, done: finished.has(st.id), log: inLog.has(st.id) }));
+  const req = steps.filter((st) => !st.optional);
+  return { steps, done: req.filter((st) => st.done).length, total: req.length, next: req.find((st) => !st.done) || null };
+}
+
+// the plan page: every dungeon ranked (no d), or one dungeon's upgrades by boss, quest rewards, quests and chains, keys
+async function renderPlan(p) {
+  const data = await loadChars();
+  const c = (data.chars || []).find((x) => x.guid === p.get("c")) || (data.chars || [])[0];
+  if (!c) { $("#p-name").textContent = "No characters yet"; $("#p-body").innerHTML = ""; return; }
+  let spec = null;
+  try { spec = localStorage.getItem("ahb.spec." + c.guid); } catch (_) { /* storage is optional */ }
+  const specs = Object.keys(data.bis?.[c.class] || {});
+  if (!specs.includes(spec)) spec = guessSpec(c);
+  const high = $("#c-high").checked;
+  const plan = farmPlan(c, spec, high);
+  const href = (d) => "#" + new URLSearchParams({ v: "plan", c: c.guid, ...(d ? { d } : {}) });
+  const dname = p.get("d");
+  const pct = (x) => (x == null ? `~${ASSUMED}%` : `${x}%`);
+  const rankTag = (g) => g.rank === 0 ? '<span class="rank bis">BiS</span>' : `<span class="rank">#${g.rank + 1} of ${g.size}</span>`;
+
+  if (!dname) {
+    $("#p-name").textContent = `Farm plan · ${c.name}`;
+    $("#p-meta").textContent = `${spec} · level ${c.level} · upgrades = items higher on OneForAll's BiS list than what you wear${high ? "" : ", wearable within 3 levels"}`;
+    $("#p-body").innerHTML = `<div class="panel"><div class="panel-body"><table class="rows"><tbody>${plan.map((x, i) => `<tr>
+        <td class="star-col"><span class="num-badge">${i + 1}</span></td>
+        <td class="name"><a href="${href(x.d.name)}">${esc(x.d.name)}</a><span class="sub">Level ${esc(x.d.level)} · ${esc(x.d.location || "")}</span></td>
+        <td class="num">${cellLabel("Upgrade per run", `${Math.round(x.any * 100)}%`)}</td>
+        <td class="num">${cellLabel("Boss upgrades", `${x.loot.length}${x.bis ? ` <span class="rank bis">${x.bis} BiS</span>` : ""}`)}</td>
+        <td class="num hide-s">${cellLabel("Quest rewards", x.quests.length)}</td></tr>`).join("")}</tbody></table>
+      <p class="empty-note">Upgrade per run: the chance a full clear drops at least one upgrade (drop chances from OneForAll; ~${ASSUMED}% where it has none). The order also weighs how big each upgrade is and the quest rewards you haven't taken.</p></div></div>`;
+    refreshWowhead();
+    return;
+  }
+
+  const x = plan.find((y) => y.d.name === dname);
+  const d = state.dungeons.find((y) => y.name === dname);
+  if (!d) { $("#p-name").textContent = "Unknown dungeon"; $("#p-body").innerHTML = ""; return; }
+  $("#p-name").textContent = d.name;
+  $("#p-meta").innerHTML = `Level ${esc(d.level)} · ${esc(d.location || "")} · for ${esc(c.name)} (${esc(spec)})${x ? ` · ${Math.round(x.any * 100)}% chance of an upgrade per run` : ""} · <a href="${href()}">all dungeons</a>`;
+
+  // upgrades by boss
+  const byBoss = new Map();
+  for (const l of x?.loot || []) { if (!byBoss.has(l.boss)) byBoss.set(l.boss, []); byBoss.get(l.boss).push(l); }
+  const bossHtml = [...byBoss.entries()].map(([boss, items]) => {
+    const npc = items[0].npc;
+    return `<tr><td class="name">${npc ? whA("npc", npc, boss) : esc(boss)}${items[0].rare ? '<span class="tag">rare spawn</span>' : ""}</td>
+      <td><ul class="ups">${items.map((l) => `<li>${itemA(l.id, l.name, l.q)} <span class="src">${SLOT_LABEL[l.slot]}</span> ${rankTag(l)} <span class="src">${pct(l.chance)}</span></li>`).join("")}</ul></td></tr>`;
+  }).join("");
+
+  // quests: status, rewards that are upgrades, chain progress with links
+  const finished = new Set(c.completed || []);
+  const inLog = new Set((c.quests || []).map((q) => q.id));
+  const lvl = c.level || 1;
+  const qs = (d.quests || []).filter((q) => !q.faction || q.faction === c.faction);
+  const stIcon = (id, req) => finished.has(id) ? "✓" : inLog.has(id) ? "▶" : lvl >= (req || 0) ? "○" : "·";
+  const questHtml = qs.map((q) => {
+    const ch = chainOf(q, c);
+    const ups = (q.rewardItems || []).map((l) => ({ l, g: itemGain(c, spec, l[0], high) })).filter((y) => y.g);
+    const isDone = finished.has(q.id);
+    return `<li class="${isDone ? "done" : inLog.has(q.id) ? "log" : ""}"><span class="st">${stIcon(q.id, q.requires)}</span>${whA("quest", q.id, q.name)}
+      <span class="muted">(${q.level}${q.requires ? `, from ${q.requires}` : ""})</span>
+      ${ups.length && !isDone ? `<span class="up">↑ ${ups.map((y) => `${itemA(y.l[0], y.l[1], y.l[2])} ${rankTag(y.g)}`).join(", ")}</span>` : ""}
+      ${!isDone ? `<span class="sub">${q.pickup ? `Pick up: ${esc(q.pickup)}` : ""}${q.turnin ? ` · turn in: ${esc(q.turnin)}` : ""}</span>
+        ${q.objective ? `<span class="sub">${esc(q.objective)}</span>` : ""}
+        ${ch ? `<div class="chain"><span class="pill">Chain: ${ch.done} of ${ch.total} steps done${ch.next ? "" : " · ready to take"}</span>
+          <ol>${ch.steps.map((st) => `<li class="${st.done ? "done" : st.log ? "log" : ""}">${st.done ? "✓" : st.log ? "▶" : "○"} ${whA("quest", st.id, st.name)}${st.optional ? ' <span class="muted small">optional</span>' : ""}${ch.next && st.id === ch.next.id ? ' <span class="rank bis">next</span>' : ""}</li>`).join("")}
+          <li class="${isDone ? "done" : ""}">→ ${esc(q.name)}</li></ol></div>` : ""}` : ""}</li>`;
+  }).join("");
+
+  const keys = (d.keys || []).map((k) => `<li>${k.item ? itemA(k.item, k.name) : esc(k.name)} ${k.required ? '<span class="rank">needed</span>' : '<span class="rank off">shortcut</span>'}<span class="sub">${esc(k.summary || "")}</span></li>`).join("");
+  $("#p-body").innerHTML = `
+    <div class="panel"><div class="panel-head"><h2>Upgrades that drop here</h2><span class="hint">Your slot, its place on the BiS list, drop chance per kill (~ = assumed)</span></div>
+      <div class="panel-body">${bossHtml ? `<table class="rows gear"><tbody>${bossHtml}</tbody></table>` : '<p class="empty-note">No boss drops here are upgrades for this spec.</p>'}</div></div>
+    <div class="panel"><div class="panel-head"><h2>Quests</h2><span class="hint">✓ done · ▶ in your log · ○ can take · links open Wowhead (Forever)</span></div>
+      <div class="panel-body">${qs.length ? `<ul class="qs plan-qs">${questHtml}</ul>` : '<p class="empty-note">No quests for your faction here.</p>'}</div></div>
+    ${keys ? `<div class="panel"><div class="panel-head"><h2>Keys</h2></div><div class="panel-body"><ul class="qs">${keys}</ul></div></div>` : ""}`;
+  refreshWowhead();
+}
+
 async function renderChar(p) {
   const data = await loadChars();
   const chars = data.chars || [];
@@ -683,9 +837,23 @@ async function renderChar(p) {
       const ups = x.ups.slice(0, 5).map((id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}${itemReq(id) > (c.level || 60) ? `<span class="rank off">level ${itemReq(id)}</span>` : ""}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span></li>`).join("");
       const none = !x.ups.length && x.next ? `<span class="muted small">nothing better on the list until level ${x.next}</span>` : "";
       return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
-        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${rank}</td>
+        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${rank}${enchantLine(c, spec, x)}</td>
         <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : none || `<ul class="ups">${ups}${x.ups.length > 5 ? `<li class="muted small">+ ${x.ups.length - 5} more</li>` : ""}</ul>`}</td></tr>`;
     }).join("")}</tbody></table>`;
+
+  // farm plan: the best dungeons for upgrades, details on the plan page
+  const plan = specs.length ? farmPlan(c, spec, high) : [];
+  const planHref = (d) => "#" + new URLSearchParams({ v: "plan", c: c.guid, ...(d ? { d } : {}) });
+  $("#c-plan").hidden = !plan.length;
+  $("#c-plan .more").href = planHref();
+  $("#c-plan .panel-body").innerHTML = `<table class="rows"><tbody>${plan.slice(0, 5).map((x, i) => {
+    const top = x.loot[0] || x.quests[0];
+    return `<tr><td class="star-col"><span class="num-badge">${i + 1}</span></td>
+      <td class="name"><a href="${planHref(x.d.name)}">${esc(x.d.name)}</a><span class="sub">Level ${esc(x.d.level)} · ${x.loot.length} upgrade${x.loot.length === 1 ? "" : "s"} from bosses${x.bis ? ` (${x.bis} BiS)` : ""}${x.quests.length ? ` · ${x.quests.length} from quests` : ""}</span></td>
+      <td class="num">${cellLabel("Upgrade per run", `${Math.round(x.any * 100)}%`)}</td>
+      <td class="hide-s small">${top ? `${itemA(top.id, top.name, top.q ?? top.qual)} <span class="src">${esc(top.boss || "quest")}${top.chance != null ? ` ${top.chance}%` : ""}</span>` : ""}</td>
+      <td class="num"><a class="map" href="${planHref(x.d.name)}">Plan ›</a></td></tr>`;
+  }).join("")}</tbody></table>`;
 
   // dungeons
   const done = new Set(c.completed || []);
@@ -707,6 +875,7 @@ async function renderChar(p) {
         const ups = (q.rewardItems || []).filter((l) => all.has(l[0]));
         return `<li class="${s}"><span class="st">${{ done: "✓", log: "▶", can: "○", later: "·" }[s]}</span>${esc(q.name)} <span class="muted">(${q.level}${q.requires ? `, from ${q.requires}` : ""})</span>
           ${s === "later" ? '<span class="muted small">later</span>' : ""}${ups.length ? `<span class="up">↑ ${ups.map((l) => itemA(l[0], l[1], l[2])).join(", ")}</span>` : ""}
+          ${(() => { const ch = s !== "done" && chainOf(q, c); return ch && ch.total ? ` <a class="pill" href="${planHref(d.name)}">chain ${ch.done} of ${ch.total}${ch.next ? ` · next: ${esc(ch.next.name)}` : " · ready"}</a>` : ""; })()}
           ${s !== "done" && q.pickup ? `<span class="sub">${esc(q.pickup)}</span>` : ""}</li>`;
       }).join("")}</ul>` : ""}
       ${loot.length ? `<p class="small"><b>Upgrades that drop here:</b> ${loot.map(([id, boss]) => `${itemA(id)} <span class="src">${esc(boss)}</span>`).join(", ")}</p>` : ""}
@@ -1054,8 +1223,8 @@ function update(resetPage = true) {
 
 function show(view) {
   state.view = view;
-  for (const v of ["home", "browse", "buffs", "farm", "map", "char", "item"]) $("#" + v).hidden = v !== view;
-  $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === (view === "map" ? "farm" : view)));
+  for (const v of ["home", "browse", "buffs", "farm", "map", "char", "plan", "item"]) $("#" + v).hidden = v !== view;
+  $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === ({ map: "farm", plan: "char" }[view] || view)));
 }
 
 // browse filters from the address bar
@@ -1084,6 +1253,7 @@ async function route() {
   else if (v === "farm") { show("farm"); await loadGrind(); renderFarm(); }
   else if (v === "map") { show("map"); window.scrollTo(0, 0); await renderMap(p); }
   else if (v === "char") { show("char"); await renderChar(p); }
+  else if (v === "plan") { show("plan"); window.scrollTo(0, 0); await renderPlan(p); }
   else if (v === "buffs") { show("buffs"); renderBuffs(); }
   else { show("home"); renderHome(); }
 }
@@ -1204,6 +1374,7 @@ async function start() {
   $("#m-mobs").addEventListener("mouseleave", () => hl(null));
   $("#m-svg").addEventListener("mouseover", (ev) => hl(ev.target.closest(".spot")?.dataset.m || null));
   $("#m-svg").addEventListener("mouseleave", () => hl(null));
+  $("#p-back").addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#v=char"; });
   $("#m-back").addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#v=farm"; });
 
   // home buttons that scroll to a panel on the page
