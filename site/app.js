@@ -30,7 +30,7 @@ const HOW = { herb: "Herbalism", ore: "Mining", skin: "Skinning", cloth: "Cloth 
 const state = {
   realms: [], realm: null, data: null, rows: [], byKey: new Map(), byName: new Map(), shown: [],
   sort: "name", dir: 1, page: 0, history: {}, farm: { zones: {}, items: {} }, stars: new Set(),
-  how: "", range: 14, view: "home", buffs: { kits: {} }, kitEdits: {},
+  how: "", range: 14, view: "home", buffs: { kits: {} }, kitEdits: {}, dmf: { turnins: [] },
 };
 
 // ---------------------------------------------------------------- formatting
@@ -243,6 +243,7 @@ function renderHome() {
   const list = [...cats.values()].filter((c) => c.n >= 5)
     .sort((a, b) => ((order.indexOf(a.label) + 1) || 99) - ((order.indexOf(b.label) + 1) || 99) || b.n - a.n);
   renderKitSummary();
+  renderDmf();
   $("#h-cats .panel-body").innerHTML = list.map((c) => {
     const p = new URLSearchParams({ v: "browse", r: state.realm.slug, type: c.type });
     if (c.sub) p.set("subtype", c.sub);
@@ -333,6 +334,67 @@ function renderBuffs() {
   const k = new URLSearchParams(location.hash.slice(1)).get("k");
   if (k && $("#kit-" + k)) $("#kit-" + k).scrollIntoView({ block: "start" });
   refreshWowhead();
+}
+
+// ---------------------------------------------------------------- darkmoon faire
+
+// this month's Faire (local time): set up from the first Friday, open the Monday after through that Sunday.
+// null when it isn't up, unless forced (#...&dmf=1, to check the panel any time)
+function dmfWindow(now = new Date(), force = false) {
+  const y = now.getFullYear(), m = now.getMonth();
+  const fri = 1 + ((5 - new Date(y, m, 1).getDay() + 7) % 7);
+  const setup = new Date(y, m, fri), open = new Date(y, m, fri + 3), close = new Date(y, m, fri + 10);
+  if (!force && (now < setup || now >= close)) return null;
+  return { setup: now < open, open, last: new Date(y, m, fri + 9), where: m % 2 === 0 ? "Elwynn Forest" : "Mulgore" };
+}
+
+// what n of an item cost bought cheapest first, from its price ladder; null when fewer than n are listed
+function buyCost(r, n) {
+  if ((r.qty || 0) < n || r.min == null) return null;
+  const L = r.listings || [];
+  const steps = !L.length ? [[r.min, n]] : L[0].length === 2 ? L
+    : L.filter((l) => l[0]).map(([buy, , stack, , k]) => [buy / stack, stack * k]).sort((a, b) => a[0] - b[0]);
+  let left = n, cost = 0;
+  for (const [each, q] of steps) {
+    const t = Math.min(left, q);
+    cost += each * t;
+    left -= t;
+    if (!left) return cost;
+  }
+  return null;
+}
+
+function renderDmf() {
+  const force = new URLSearchParams(location.hash.slice(1)).get("dmf") === "1";
+  const w = dmfWindow(new Date(), force);
+  const list = state.dmf.turnins || [];
+  $("#h-dmf").hidden = !w || !list.length;
+  if ($("#h-dmf").hidden) return;
+  const dd = (d) => d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  $("#h-dmf .hint").textContent = (w.setup ? `Setting up in ${w.where}: opens ${dd(w.open)}` : `Open in ${w.where} through ${dd(w.last)}`)
+    + " · tickets per silver, buying one turn-in's worth at the lowest buyouts";
+
+  const rows = list.map(([name, n, tickets, npc, cat, lvl, stop]) => {
+    const r = state.byName.get(name);
+    const cost = r ? buyCost(r, n) : null;
+    return { name, n, tickets, npc, cat, lvl, stop, r, cost, rate: cost ? tickets / (cost / 100) : null };
+  });
+  rows.sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
+  const best = rows.filter((x) => x.rate).slice(0, 3);
+  const line = (x) => {
+    const what = `${x.n} for ${x.tickets} ticket${x.tickets === 1 ? "" : "s"} · ${esc(x.npc)} (${esc(x.cat)})`;
+    if (!x.r || !x.cost) return `<tr class="missing"><td class="name">${x.r ? whLink(x.r, esc(x.name)) : esc(x.name)}<span class="sub">${what}</span></td>
+      <td class="num" colspan="2"><span class="muted">${x.r ? `only ${(x.r.qty || 0).toLocaleString()} listed` : "not listed"}</span></td><td class="hide-s"></td><td class="hide-s"></td></tr>`;
+    return `<tr data-key="${esc(x.r.key)}"${best.includes(x) ? ' class="best"' : ""}>
+      <td class="name">${whLink(x.r, esc(x.name))}<span class="sub">${what}</span></td>
+      <td class="num">${cellLabel("Tickets / silver", `<span class="rate">${x.rate.toFixed(2)}</span>`)}</td>
+      <td class="num">${cellLabel("Turn-in costs", money(x.cost))}</td>
+      <td class="num hide-s">${cellLabel("Per ticket", money(x.cost / x.tickets))}</td>
+      <td class="num hide-s">${cellLabel("Level · stops at rep", `${x.lvl} · ${x.stop ? x.stop.toLocaleString() : "never"}`)}</td></tr>`;
+  };
+  $("#h-dmf .panel-body").innerHTML = `<table class="rows"><tbody>${rows.map(line).join("")}</tbody></table>
+    <p class="empty-note">Each turn-in stops once your Faire reputation reaches its "stops at" number, so the cheap low
+    tiers run out first. Turn-ins need no profession. Tickets can't be sent to other characters.</p>`;
 }
 
 // ---------------------------------------------------------------- farm
@@ -779,6 +841,7 @@ async function start() {
   }
   state.farm = await getJSON("farming.json").catch(() => ({ zones: {}, items: {} }));
   state.buffs = await getJSON("buffs.json").catch(() => ({ kits: {} }));
+  state.dmf = await getJSON("darkmoon.json").catch(() => ({ turnins: [] }));
   loadKitEdits();
   $("#realm").innerHTML = state.realms.map((r) => `<option value="${esc(r.slug)}">${esc(r.label)}</option>`).join("");
   if (state.realms.length < 2) $("#realm").hidden = true;

@@ -233,6 +233,8 @@ details .table-wrap { margin-top: 8px; color: var(--ink); }
 }
 
 /* ---------------------------------------------------------------- buffs */
+#h-dmf .best td { background: var(--sunk); }
+#h-dmf .rate { font-weight: 700; color: var(--title); }
 .kit-sum { display: flex; flex-wrap: wrap; gap: 10px; }
 .kit-sum a { flex: 1 1 220px; text-decoration: none; color: var(--ink); padding: 8px 12px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); }
 .kit-sum a:hover { border-color: var(--line-2); }

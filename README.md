@@ -46,7 +46,9 @@ The watcher is set up with:
 What the site shows: every item in the latest scan with search, category, slot, rarity and level filters. **Lowest**:
 the cheapest unit price. **Market**: the price 15% into the stock (from Crafter's Journal's price ladder where it has
 one, else its median, else the lowest). **vs usual**: market against its median over the last 14 days. An item's page
-has the price ladder and a history chart. Icons and tooltips come from Wowhead's Classic database; items Wowhead doesn't
+has the price ladder and a history chart. While the Darkmoon Faire is up (first Friday of the month through the
+Sunday after next; add `&dmf=1` to the address to see it any time), Home ranks the ticket turn-ins
+(`site/darkmoon.json`, WoW Forever's ticket counts) by tickets per silver, buying one turn-in at the lowest buyouts. Icons and tooltips come from Wowhead's Classic database; items Wowhead doesn't
 know still show.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
