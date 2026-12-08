@@ -1,12 +1,18 @@
-// AH Browser: reads data/realms.json, data/<realm>/latest.json and data/<realm>/history/NN.json
-// (written by tools/ahsnap.py) and lets you browse the auction house as of the last scan.
+// AH Browser: reads data/realms.json, data/<realm>/latest.json and data/<realm>/history/NN.json (written by
+// tools/ahsnap.py) and farming.json (where materials come from, hand-written). Views: Home (wanted items,
+// flips, movers, materials, categories), Browse (every item), Farm (zones by what their materials sell for)
+// and one item. The address bar holds the view, so every page can be bookmarked.
 "use strict";
 
 const WOWHEAD = "classic";   // Wowhead site for icons and tooltips ("classic" = Classic Era)
 const PAGE = 100;
 const DEAL = 0.8;            // "Below usual" = lowest price at or under 80% of the usual market price
+const CUT = 0.95;            // what a sale pays after the auction house's 5%
+const MIN_SEEN = 4;          // scans an item needs before its "usual" price is trusted for flips and movers
+const MIN_PRICE = 2000;      // movers: both prices at least 20s (cheap items swing by whole percents on a copper)
 
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const SLOTS = {
@@ -19,20 +25,27 @@ const SLOTS = {
   INVTYPE_TABARD: "Tabard", INVTYPE_BAG: "Bag", INVTYPE_QUIVER: "Quiver", INVTYPE_AMMO: "Ammo",
 };
 const TIME_LEFT = ["?", "Short", "Medium", "Long", "Very long"];
+const HOW = { herb: "Herbalism", ore: "Mining", skin: "Skinning", cloth: "Cloth drops", elemental: "Elementals", disenchant: "Disenchanting" };
 
-const state = { realms: [], realm: null, data: null, rows: [], shown: [], sort: "name", dir: 1, page: 0, history: {} };
+const state = {
+  realms: [], realm: null, data: null, rows: [], byKey: new Map(), byName: new Map(), shown: [],
+  sort: "name", dir: 1, page: 0, history: {}, farm: { zones: {}, items: {} }, stars: new Set(),
+  how: "", range: 14, view: "home",
+};
 
 // ---------------------------------------------------------------- formatting
 
 function money(c) {
   if (c == null) return '<span class="muted">–</span>';
   c = Math.round(c);
+  const neg = c < 0;
+  c = Math.abs(c);
   const g = Math.floor(c / 10000), s = Math.floor(c / 100) % 100, k = c % 100;
   let out = "";
   if (g) out += `<span class="g">${g.toLocaleString()}<i>g</i></span>`;
   if (g || s) out += `<span class="s">${g ? String(s).padStart(2, "0") : s}<i>s</i></span>`;
   if (!g) out += `<span class="c">${s ? String(k).padStart(2, "0") : k}<i>c</i></span>`;
-  return `<span class="money">${out}</span>`;
+  return `<span class="money">${neg ? "−" : ""}${out}</span>`;
 }
 
 function moneyText(c) {   // short, for chart axes and tooltips
@@ -55,11 +68,14 @@ function ago(t) {
 const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const stamp = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function vs(r) {
-  if (!r.usual || r.market == null) return "";
-  const p = Math.round((r.market / r.usual - 1) * 100);
+// a change as a signed percent with an arrow (never color alone). Prices: up red (dearer to buy), down green;
+// "gain" (things you sell): up green.
+function pct(x, cls = "price") {
+  if (x == null || !isFinite(x)) return '<span class="muted">–</span>';
+  const p = Math.round(x * 100);
   if (!p) return '<span class="muted">±0%</span>';
-  return `<span class="${p > 0 ? "up" : "down"}">${p > 0 ? "+" : ""}${p}%</span>`;
+  const c = cls === "price" ? (p > 0 ? "up" : "down") : (p > 0 ? "pos" : "neg");
+  return `<span class="${c}">${p > 0 ? "▲ +" : "▼ "}${p > 999 ? "999+" : p}%</span>`;
 }
 
 function itemId(key) { return key.split(".")[0]; }
@@ -74,12 +90,21 @@ function refreshWowhead() {
   try { window.$WowheadPower?.refreshLinks?.(); window.WH?.Tooltips?.refreshLinks?.(); } catch (_) { /* tooltips are optional */ }
 }
 
+const star = (r) => `<button type="button" class="star${state.stars.has(r.key) ? " on" : ""}" data-star="${esc(r.key)}" aria-label="Want ${esc(r.name)}" aria-pressed="${state.stars.has(r.key)}">${state.stars.has(r.key) ? "★" : "☆"}</button>`;
+
 // ---------------------------------------------------------------- data
 
 async function getJSON(url) {
   const r = await fetch(url, { cache: "no-cache" });
   if (!r.ok) throw new Error(url + ": " + r.status);
   return r.json();
+}
+
+function loadStars() {
+  try { state.stars = new Set(JSON.parse(localStorage.getItem("ahb.stars") || "[]")); } catch (_) { state.stars = new Set(); }
+}
+function saveStars() {
+  try { localStorage.setItem("ahb.stars", JSON.stringify([...state.stars])); } catch (_) { /* storage is optional */ }
 }
 
 async function loadRealm(slug) {
@@ -92,11 +117,23 @@ async function loadRealm(slug) {
     const r = {};
     f.forEach((k, i) => (r[k] = a[i]));
     r.vs = r.usual && r.market != null ? r.market / r.usual - 1 : null;
+    r.d1 = r.day && r.market != null ? r.market / r.day - 1 : null;
+    r.w1 = r.week && r.market != null ? r.market / r.week - 1 : null;
+    r.solid = (r.seen ?? 0) >= MIN_SEEN && r.usual != null;
+    r.flip = r.solid && r.min != null && r.min <= r.usual * DEAL ? Math.round(r.usual * CUT - r.min) : null;
+    r.vflip = r.vendor && r.min != null && r.min < r.vendor ? r.vendor - r.min : null;
     r.lname = r.name.toLowerCase();
     return r;
   });
+  state.byKey = new Map(state.rows.map((r) => [r.key, r]));
+  state.byName = new Map();
+  for (const r of state.rows) if (!state.byName.has(r.name) || r.qty > state.byName.get(r.name).qty) state.byName.set(r.name, r);
   $("#realm").value = state.realm.slug;
-  $("#fresh").textContent = `Scanned ${ago(data.t)} (${stamp(data.t)}) · ${data.auctions.toLocaleString()} auctions · ${state.rows.length.toLocaleString()} items`;
+  $("#fresh").innerHTML = `Scanned <b>${ago(data.t)}</b> · ${data.auctions.toLocaleString()} auctions`;
+  $("#fresh").title = stamp(data.t);
+  state.dayLabel = data.dayT ? day(data.dayT) : null;
+  state.weekLabel = data.weekT && data.weekT !== data.dayT ? day(data.weekT) : null;
+  $("#list th[data-sort=d1]").textContent = state.dayLabel ? "vs " + state.dayLabel : "Change";
   try { localStorage.setItem("ahb.realm", state.realm.slug); } catch (_) { /* storage is optional */ }
   fillTypes();
 }
@@ -117,7 +154,157 @@ function fillSubtypes() {
   $("#subtype").disabled = !t;
 }
 
-// ---------------------------------------------------------------- the list
+// ---------------------------------------------------------------- home
+
+// a compact table of items; cols: [fn(row) -> cell html, class]
+function rowsTable(rows, cols, empty) {
+  if (!rows.length) return empty ? `<p class="empty-note">${empty}</p>` : "";
+  return `<table class="rows"><tbody>${rows.map((r) => `<tr data-key="${esc(r.key)}">
+    <td class="star-col">${star(r)}</td>
+    <td class="name">${whLink(r, esc(r.name))}<span class="sub">${esc(r.subtype || r.type || "")}</span></td>
+    ${cols.map(([fn, cls]) => `<td class="${cls || "num"}">${fn(r)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
+const cellLabel = (label, html) => `<span class="sub">${label}</span>${html}`;
+
+function renderHome() {
+  const rows = state.rows;
+  const d = state.data;
+
+  const vflips = rows.filter((r) => r.vflip && r.vflip >= 50).length;
+  const flips = rows.filter((r) => r.flip && r.flip >= 1000).length;
+  const stat = (label, html, small) => `<div class="stat"><b>${label}</b><span>${html}</span>${small ? `<small>${small}</small>` : ""}</div>`;
+  $("#h-summary").innerHTML = [
+    stat("Last scan", ago(d.t), stamp(d.t)),
+    stat("On the auction house", `${d.auctions.toLocaleString()} auctions`, `${rows.length.toLocaleString()} different items`),
+    stat("Flips", flips.toLocaleString(), "10s+ profit each after the cut"),
+    stat("Vendor flips", vflips.toLocaleString(), "listed under the vendor price"),
+  ].join("");
+
+  const wanted = [...state.stars].map((k) => state.byKey.get(k)).filter(Boolean);
+  const gone = [...state.stars].filter((k) => !state.byKey.has(k)).length;
+  $("#h-watch .panel-body").innerHTML = rowsTable(wanted, [
+    [(r) => cellLabel("Lowest", money(r.min))],
+    [(r) => cellLabel("Usual", money(r.usual)), "num hide-s"],
+    [(r) => cellLabel(state.dayLabel ? "vs " + state.dayLabel : "Change", pct(r.d1))],
+    [(r) => cellLabel("vs usual", pct(r.vs) + (r.flip && r.flip > 0 ? '<span class="tag hot">deal</span>' : ""))],
+    [(r) => cellLabel("Available", (r.qty || 0).toLocaleString()), "num hide-s"],
+  ], "Nothing wanted yet. Star ☆ items anywhere on the site and they show up here, with their deals.")
+    + (gone ? `<p class="empty-note">${gone} wanted item${gone === 1 ? " isn't" : "s aren't"} on the auction house right now.</p>` : "");
+
+  const top = (list, key, n = 10) => list.sort((a, b) => b[key] - a[key]).slice(0, n);
+  $("#h-deals .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.flip && r.flip >= 1000), "flip"), [
+    [(r) => cellLabel("Buy at", money(r.min))],
+    [(r) => cellLabel("Usual", money(r.usual)), "num hide-s"],
+    [(r) => cellLabel("Profit each", `<span class="pos">${money(r.flip)}</span>`)],
+  ], "No flips worth 10s or more in this scan.");
+  $("#h-vendor .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.vflip && r.vflip >= 50), "vflip"), [
+    [(r) => cellLabel("Buy at", money(r.min))],
+    [(r) => cellLabel("Vendor pays", money(r.vendor)), "num hide-s"],
+    [(r) => cellLabel("Profit each", `<span class="pos">${money(r.vflip)}</span>`)],
+  ], "Nothing listed under its vendor price right now.");
+
+  // a single listing moving makes ±1000%: both scans need real volume, and past 4x either way is left out
+  const movers = rows.filter((r) => r.d1 != null && r.solid && r.day >= MIN_PRICE && r.market >= MIN_PRICE
+    && (r.qty || 0) >= 5 && (r.qday || 0) >= 5 && r.d1 <= 3 && r.d1 >= -0.75);
+  const since = state.dayLabel ? `Market price now vs the scan on ${state.dayLabel}` : "Needs two scans a day or more apart";
+  $("#h-up .hint").textContent = since;
+  $("#h-down .hint").textContent = since;
+  const moveCols = [
+    [(r) => cellLabel(state.dayLabel || "Before", money(r.day)), "num hide-s"],
+    [(r) => cellLabel("Now", money(r.market))],
+    [(r) => cellLabel("Change", pct(r.d1))],
+  ];
+  $("#h-up .panel-body").innerHTML = rowsTable(movers.filter((r) => r.d1 >= 0.1).sort((a, b) => b.d1 - a.d1).slice(0, 10), moveCols,
+    "Nothing up 10% or more.");
+  $("#h-down .panel-body").innerHTML = rowsTable(movers.filter((r) => r.d1 <= -0.1).sort((a, b) => a.d1 - b.d1).slice(0, 10), moveCols,
+    "Nothing down 10% or more.");
+
+  const mats = farmRows().filter((m) => m.r.market && m.info.how !== "disenchant");
+  mats.sort((a, b) => (b.r.vs > 0.05) - (a.r.vs > 0.05) || b.r.market - a.r.market);
+  $("#h-mats .panel-body").innerHTML = rowsTable(mats.slice(0, 10).map((m) => m.r), [
+    [(r) => cellLabel("Market", money(r.market))],
+    [(r) => cellLabel("vs usual", pct(r.vs, "gain"))],
+    [(r) => cellLabel(HOW[state.farm.items[r.name].how], esc(zonesText(state.farm.items[r.name], 3))), "where hide-s"],
+  ], "No farmable materials in this scan.");
+
+  const cats = new Map();
+  const bump = (label, type, sub) => {
+    const k = type + "|" + (sub || "");
+    const c = cats.get(k) || { label, type, sub, n: 0 };
+    c.n++;
+    cats.set(k, c);
+  };
+  for (const r of rows) {
+    if (r.type === "Trade Goods" && r.subtype) bump(r.subtype, r.type, r.subtype);
+    else if (r.type) bump(r.type, r.type, "");
+  }
+  const order = ["Herb", "Metal & Stone", "Cloth", "Leather", "Enchanting", "Elemental", "Cooking", "Parts", "Consumable", "Recipe", "Armor", "Weapon", "Container"];
+  const list = [...cats.values()].filter((c) => c.n >= 5)
+    .sort((a, b) => ((order.indexOf(a.label) + 1) || 99) - ((order.indexOf(b.label) + 1) || 99) || b.n - a.n);
+  $("#h-cats .panel-body").innerHTML = list.map((c) => {
+    const p = new URLSearchParams({ v: "browse", r: state.realm.slug, type: c.type });
+    if (c.sub) p.set("subtype", c.sub);
+    p.set("sort", "-qty");
+    return `<a class="tile" href="#${p}"><b>${esc(c.label === "Other" ? "Other trade goods" : c.label)}</b><span>${c.n.toLocaleString()} items</span></a>`;
+  }).join("");
+  refreshWowhead();
+}
+
+// ---------------------------------------------------------------- farm
+
+// materials from farming.json that are on the auction house: { r: row, info }
+function farmRows() {
+  const out = [];
+  for (const [name, info] of Object.entries(state.farm.items || {})) {
+    const r = state.byName.get(name);
+    if (r) out.push({ r, info });
+  }
+  return out;
+}
+
+function zonesText(info, n) {
+  if (!info.zones?.length) return info.note || "";
+  const z = info.zones.slice(0, n).join(", ");
+  return info.zones.length > n ? z + "…" : z;
+}
+
+function renderFarm() {
+  const lvl = +$("#f-lvl").value || null;
+  $$("#f-how button").forEach((b) => b.classList.toggle("on", b.dataset.how === state.how));
+  const mats = farmRows().filter((m) => m.r.market && m.info.how !== "disenchant" && (!state.how || m.info.how === state.how));
+  const zones = new Map();
+  for (const m of mats) for (const z of m.info.zones) {
+    if (!zones.has(z)) zones.set(z, { name: z, lv: state.farm.zones[z] || null, mats: [], total: 0 });
+    const e = zones.get(z);
+    e.mats.push(m);
+    e.total += m.r.market;
+  }
+  let list = [...zones.values()];
+  if (lvl) list = list.filter((z) => !z.lv || z.lv[0] <= lvl + 2);
+  list.sort((a, b) => b.total - a.total);
+  $("#f-zones").innerHTML = list.length ? list.slice(0, 18).map((z) => {
+    z.mats.sort((a, b) => (b.r.vs > 0.05) - (a.r.vs > 0.05) || b.r.market - a.r.market);
+    const fit = lvl && z.lv && lvl >= z.lv[0] && lvl <= z.lv[1] + 3;
+    return `<div class="panel zone${fit ? " fit" : ""}">
+      <div class="panel-head"><h3>${esc(z.name)}</h3><span class="lv">${z.lv ? `Level ${z.lv[0]}–${z.lv[1]}` : ""}</span>
+        <span class="total">${money(z.total)} <span class="muted">for one of each</span></span></div>
+      <div class="panel-body">${rowsTable(z.mats.slice(0, 6).map((m) => m.r), [
+        [(r) => money(r.market)],
+        [(r) => pct(r.vs, "gain")],
+      ], "")}${z.mats.length > 6 ? `<p class="empty-note">+ ${z.mats.length - 6} more</p>` : ""}</div></div>`;
+  }).join("") : '<p class="empty-note">No zones match.</p>';
+
+  const dust = farmRows().filter((m) => m.info.how === "disenchant" && m.r.market).sort((a, b) => b.r.market - a.r.market);
+  $("#f-dust .panel-body").innerHTML = rowsTable(dust.map((m) => m.r), [
+    [(r) => esc(state.farm.items[r.name].note || ""), "where hide-s"],
+    [(r) => money(r.market)],
+    [(r) => pct(r.vs, "gain")],
+  ], "No enchanting materials in this scan.");
+  refreshWowhead();
+}
+
+// ---------------------------------------------------------------- browse
 
 function filter() {
   const q = $("#q").value.trim().toLowerCase();
@@ -125,14 +312,15 @@ function filter() {
   const qual = $("#quality").value === "" ? null : +$("#quality").value;
   const lmin = $("#lmin").value === "" ? null : +$("#lmin").value;
   const lmax = $("#lmax").value === "" ? null : +$("#lmax").value;
-  const deals = $("#deals").checked;
+  const deals = $("#deals").checked, starred = $("#starred").checked;
   const words = q.split(/\s+/).filter(Boolean);
   let rows = state.rows.filter((r) =>
     (!words.length || words.every((w) => r.lname.includes(w))) &&
     (!type || r.type === type) && (!sub || r.subtype === sub) && (!slot || SLOTS[r.slot] === slot) &&
     (qual == null || (r.quality ?? 1) >= qual) &&
     (lmin == null || (r.req || 0) >= lmin) && (lmax == null || (r.req || 0) <= lmax) &&
-    (!deals || (r.usual && r.min != null && r.min <= r.usual * DEAL)));
+    (!deals || (r.usual && r.min != null && r.min <= r.usual * DEAL)) &&
+    (!starred || state.stars.has(r.key)));
   const k = state.sort, d = state.dir;
   rows.sort((a, b) => {
     const x = a[k], y = b[k];
@@ -151,20 +339,21 @@ function renderList() {
   const slice = rows.slice(state.page * PAGE, (state.page + 1) * PAGE);
   $("#list tbody").innerHTML = slice.map((r) => `
     <tr tabindex="0" data-key="${esc(r.key)}">
-      <td class="name">${whLink(r, esc(r.name))}<span class="sub">${esc([r.subtype || r.type, SLOTS[r.slot]].filter(Boolean).join(" · "))}</span></td>
+      <td class="star-col">${star(r)}</td>
+      <td class="name">${whLink(r, esc(r.name))}<span class="sub">${esc([r.subtype || r.type, SLOTS[r.slot], r.ilvl && `iLvl ${r.ilvl}`].filter(Boolean).join(" · "))}</span></td>
       <td class="num hide-s">${r.req || ""}</td>
-      <td class="num hide-s">${r.ilvl || ""}</td>
       <td class="num">${(r.qty || 0).toLocaleString()}</td>
       <td class="num">${money(r.min)}</td>
       <td class="num hide-s">${money(r.market)}</td>
-      <td class="num hide-s">${vs(r)}</td>
+      <td class="num hide-s">${pct(r.d1)}</td>
+      <td class="num hide-s">${pct(r.vs)}</td>
     </tr>`).join("");
   $("#count").textContent = rows.length === state.rows.length
     ? `${rows.length.toLocaleString()} items` : `${rows.length.toLocaleString()} of ${state.rows.length.toLocaleString()} items`;
   $("#page").textContent = `Page ${state.page + 1} of ${pages}`;
   $("#prev").disabled = state.page === 0;
   $("#next").disabled = state.page >= pages - 1;
-  document.querySelectorAll("#list th").forEach((th) => {
+  $$("#list th").forEach((th) => {
     th.classList.toggle("sorted", th.dataset.sort === state.sort);
     th.classList.toggle("asc", th.dataset.sort === state.sort && state.dir === 1);
   });
@@ -179,30 +368,54 @@ async function loadHistory(key) {
   return state.history[shard][key] || [];
 }
 
+function setStarButton(r) {
+  const on = state.stars.has(r.key);
+  $("#i-star").setAttribute("aria-pressed", on);
+  $("#i-star").textContent = on ? "★ Wanted" : "☆ Want";
+}
+
 async function showItem(key) {
-  const r = state.rows.find((x) => x.key === key);
-  if (!r) { location.hash = hashFor({ item: null }); return; }
-  $("#browse").hidden = true;
-  $("#item").hidden = false;
+  const r = state.byKey.get(key);
+  if (!r) { location.hash = "#v=home"; return; }
+  show("item");
   window.scrollTo(0, 0);
+  $("#i-star").dataset.key = key;
+  setStarButton(r);
   $("#i-name").innerHTML = whLink(r, esc(r.name));
   $("#i-meta").textContent = [r.type, r.subtype, SLOTS[r.slot], r.ilvl && `Item level ${r.ilvl}`, r.req && `Requires level ${r.req}`]
     .filter(Boolean).join(" · ");
-  const stat = (label, html) => `<div class="stat"><b>${label}</b><span>${html}</span></div>`;
+  const stat = (label, html, small) => `<div class="stat"><b>${label}</b><span>${html}</span>${small ? `<small>${small}</small>` : ""}</div>`;
   $("#i-stats").innerHTML = [
-    stat("Lowest buyout (each)", money(r.min)),
-    stat("Market price (each)", money(r.market)),
-    stat(`Usual (${state.data.usualDays || 14} days)`, r.usual ? `${money(r.usual)} ${vs(r)}` : '<span class="muted">needs more scans</span>'),
-    stat("Available", `${(r.qty || 0).toLocaleString()} in ${r.auctions} auction${r.auctions === 1 ? "" : "s"}`),
-    stat("Vendor sells for", money(r.vendor || null)),
+    stat("Lowest buyout", money(r.min), "each"),
+    stat("Market price", money(r.market), "each, what most sell at"),
+    stat(`Usual (${state.data.usualDays || 14} days)`, r.usual ? money(r.usual) : '<span class="muted">–</span>',
+      r.usual ? `now ${pct(r.vs)}` : "needs more scans"),
+    stat(state.dayLabel ? `Since ${state.dayLabel}` : "Change", pct(r.d1), r.day ? `was ${moneyText(r.day)}` : "not in that scan"),
+    state.weekLabel ? stat(`Since ${state.weekLabel}`, pct(r.w1), r.week ? `was ${moneyText(r.week)}` : "not in that scan") : "",
+    stat("Available", (r.qty || 0).toLocaleString(), `in ${r.auctions} auction${r.auctions === 1 ? "" : "s"}${r.qday != null ? ` · ${r.qday.toLocaleString()} on ${state.dayLabel}` : ""}`),
+    stat("Vendor pays", money(r.vendor || null)),
   ].join("");
+
+  const callouts = [];
+  if (r.flip && r.flip > 0) callouts.push(`<div class="callout"><h3>Flip</h3><p>Buy the lowest at ${money(r.min)}, relist near the usual ${money(r.usual)}:
+    <b class="pos">${money(r.flip)}</b> each after the 5% cut.${r.seen < 8 ? " Few scans so far: check the chart before buying big." : ""}</p></div>`);
+  if (r.vflip) callouts.push(`<div class="callout"><h3>Vendor flip</h3><p>Listed at ${money(r.min)}, a vendor pays ${money(r.vendor)}: <b class="pos">${money(r.vflip)}</b> each, no waiting.</p></div>`);
+  $("#i-flip").innerHTML = callouts.join("");
+  const fi = state.farm.items?.[r.name];
+  $("#i-farm").innerHTML = fi ? `<div class="callout"><h3>Where to get it · ${esc(HOW[fi.how])}</h3>
+    <p>${fi.zones.map((z) => { const lv = state.farm.zones[z]; return `${esc(z)}${lv ? ` <span class="muted">(${lv[0]}–${lv[1]})</span>` : ""}`; }).join(", ")}</p>
+    ${fi.note ? `<p class="muted">${esc(fi.note)}</p>` : ""}</div>` : "";
+
   if (!r.listings.length) {
-    // Crafter's Journal keeps a price ladder only for some items; the summary above is all there is
     $("#i-listings").innerHTML = '<tbody><tr><td class="muted">No price breakdown in this scan: see lowest and market above.</td></tr></tbody>';
   } else if (r.listings[0].length === 2) {
-    // [unit price, quantity] steps of the price ladder
-    $("#i-listings").innerHTML = `<thead><tr><th class="num">Each</th><th class="num">Available</th></tr></thead><tbody>` +
-      r.listings.map(([each, q]) => `<tr><td class="num">${money(each)}</td><td class="num">${q.toLocaleString()}</td></tr>`).join("") + "</tbody>";
+    // [unit price, quantity] steps of Crafter's Journal's price ladder
+    let run = 0;
+    const SHOWN = 15;
+    $("#i-listings").innerHTML = `<thead><tr><th class="num">Each</th><th class="num">Available</th><th class="num hide-s">Cost to buy up to here</th></tr></thead><tbody>` +
+      r.listings.map(([each, q], i) => { run += each * q; return `<tr${i >= SHOWN ? ' class="extra" hidden' : ""}><td class="num">${money(each)}</td><td class="num">${q.toLocaleString()}</td><td class="num hide-s">${money(run)}</td></tr>`; }).join("") +
+      (r.listings.length > SHOWN ? `<tr class="more-row"><td colspan="3"><button type="button" class="link" id="i-more">Show all ${r.listings.length} price steps</button></td></tr>` : "") + "</tbody>";
+    $("#i-more")?.addEventListener("click", () => { $$("#i-listings tr.extra").forEach((tr) => { tr.hidden = false; }); $("#i-more").closest("tr").remove(); });
   } else $("#i-listings").innerHTML = `<thead><tr><th class="num">Stack</th><th class="num">Each</th><th class="num">Buyout</th>
     <th class="num hide-s">Bid</th><th class="hide-s">Time left</th><th class="num">Auctions</th></tr></thead><tbody>` +
     r.listings.map(([buy, bid, stack, tl, n]) => `<tr><td class="num">${stack}</td>
@@ -211,25 +424,47 @@ async function showItem(key) {
       <td class="hide-s">${TIME_LEFT[tl] || "?"}</td><td class="num">${n}</td></tr>`).join("") + "</tbody>";
   refreshWowhead();
   $("#i-chart").innerHTML = '<p class="muted">Loading…</p>';
+  $("#i-qty").innerHTML = "";
   const h = await loadHistory(key);
   if (new URLSearchParams(location.hash.slice(1)).get("item") !== key) return;   // moved on meanwhile
-  chart($("#i-chart"), h);
+  state.itemHistory = h;
+  drawCharts();
   $("#i-hist-table table").innerHTML = `<thead><tr><th>Scan</th><th class="num">Lowest</th><th class="num">Market</th><th class="num">Available</th></tr></thead><tbody>` +
     h.slice().reverse().map(([t, lo, mkt, q]) => `<tr><td>${stamp(t)}</td><td class="num">${money(lo)}</td><td class="num">${money(mkt)}</td><td class="num">${q.toLocaleString()}</td></tr>`).join("") + "</tbody>";
+}
+
+function drawCharts() {
+  const h = state.itemHistory || [];
+  $$("#i-range button").forEach((b) => b.classList.toggle("on", +b.dataset.days === state.range));
+  const since = state.range ? state.data.t - state.range * 86400 : 0;
+  const pts = h.filter((p) => p[0] >= since);
+  chart($("#i-chart"), pts);
+  qtyChart($("#i-qty"), pts);
+}
+
+const SVGNS = "http://www.w3.org/2000/svg";
+function svgAdder(svg) {
+  return (tag, attrs, text) => {
+    const e = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    svg.appendChild(e);
+    return e;
+  };
 }
 
 // two lines on one money axis: market (series 1) and lowest (series 2); crosshair + tooltip on hover
 function chart(el, h) {
   const pts = h.filter((p) => p[1] != null || p[2] != null);
   if (pts.length < 2) {
-    el.innerHTML = `<p class="muted">${pts.length ? "One scan so far. The chart fills in as you scan more." : "No buyout prices recorded yet."}</p>`;
+    el.innerHTML = `<p class="muted">${pts.length ? "One scan in this range. The chart fills in as you scan more." : "No buyout prices recorded in this range."}</p>`;
     return;
   }
   const series = [
     { name: "Market", i: 2, color: "var(--series-1)" },
     { name: "Lowest", i: 1, color: "var(--series-2)" },
   ];
-  el.innerHTML = `<div class="legend">${series.map((s) => `<span style="--c:${s.color}">${s.name}</span>`).join("")}</div><svg role="img" aria-label="Price history"></svg>`;
+  el.innerHTML = `<div class="legend">${series.map((s) => `<span style="--c:${s.color}">${s.name}</span>`).join("")}</div><svg role="img" aria-label="Price history: market and lowest buyout"></svg>`;
   const svg = el.querySelector("svg");
   const W = svg.clientWidth || 600, H = 260, m = { l: 56, r: 56, t: 8, b: 24 };
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -238,14 +473,7 @@ function chart(el, h) {
   const step = niceStep(top / 4), ymax = Math.ceil(top / step) * step;
   const x = (t) => m.l + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * (W - m.l - m.r);
   const y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b);
-  const ns = "http://www.w3.org/2000/svg";
-  const add = (tag, attrs, text) => {
-    const e = document.createElementNS(ns, tag);
-    for (const k in attrs) e.setAttribute(k, attrs[k]);
-    if (text != null) e.textContent = text;
-    svg.appendChild(e);
-    return e;
-  };
+  const add = svgAdder(svg);
   for (let v = 0; v <= ymax + 1e-9; v += step) {
     add("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 });
     add("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--ink-3)" }, moneyText(v));
@@ -293,8 +521,8 @@ function chart(el, h) {
       series.map((s) => `<div><span class="sw" style="background:${s.color}"></span>${s.name}: ${money(best[s.i])}</div>`).join("") +
       `<div class="k">${best[3].toLocaleString()} available</div>`;
     tip.hidden = false;
-    const left = (bx / W) * box.width + 12 + 12;
-    tip.style.left = Math.min(left, el.clientWidth - tip.offsetWidth - 8) + "px";
+    const left = (bx / W) * box.width + 24;
+    tip.style.left = Math.max(0, Math.min(left, el.clientWidth - tip.offsetWidth - 8)) + "px";
     tip.style.top = "40px";
   };
   hit.addEventListener("pointermove", move);
@@ -306,25 +534,89 @@ function chart(el, h) {
   });
 }
 
+// quantity available at each scan: its own small chart under the prices (never a second axis on the price chart)
+function qtyChart(el, pts) {
+  if (pts.length < 2) { el.innerHTML = ""; return; }
+  el.innerHTML = '<p class="cap">Available at each scan</p><svg role="img" aria-label="Quantity available at each scan"></svg>';
+  const svg = el.querySelector("svg");
+  const W = svg.clientWidth || 600, H = 90, m = { l: 56, r: 56, t: 4, b: 4 };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const add = svgAdder(svg);
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const qmax = Math.max(...pts.map((p) => p[3] || 0)) || 1;
+  const x = (t) => m.l + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * (W - m.l - m.r);
+  const bw = Math.max(3, Math.min(14, (W - m.l - m.r) / pts.length - 2));
+  add("text", { x: m.l - 8, y: m.t + 10, "text-anchor": "end", "font-size": 11, fill: "var(--ink-3)" }, qmax.toLocaleString());
+  add("line", { x1: m.l, x2: W - m.r, y1: H - m.b, y2: H - m.b, stroke: "var(--grid)", "stroke-width": 1 });
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  tip.hidden = true;
+  el.appendChild(tip);
+  for (const p of pts) {
+    const hgt = Math.max(1, ((p[3] || 0) / qmax) * (H - m.t - m.b));
+    const bx = x(p[0]) - bw / 2;
+    // rounded top, square at the baseline
+    const r = Math.min(4, bw / 2, hgt);
+    const yTop = H - m.b - hgt;
+    add("path", { d: `M${bx},${H - m.b}V${yTop + r}Q${bx},${yTop} ${bx + r},${yTop}H${bx + bw - r}Q${bx + bw},${yTop} ${bx + bw},${yTop + r}V${H - m.b}Z`, fill: "var(--qty)" });
+    const hit = add("rect", { x: bx - 3, y: 0, width: bw + 6, height: H, fill: "transparent" });
+    hit.addEventListener("pointerenter", () => {
+      tip.innerHTML = `<div class="k">${stamp(p[0])}</div><div>${(p[3] || 0).toLocaleString()} available</div>`;
+      tip.hidden = false;
+      const box = svg.getBoundingClientRect();
+      tip.style.left = Math.max(0, Math.min((x(p[0]) / W) * box.width + 16, el.clientWidth - tip.offsetWidth - 8)) + "px";
+      tip.style.top = "0px";
+    });
+    hit.addEventListener("pointerleave", () => { tip.hidden = true; });
+  }
+}
+
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw || 1)));
   const f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
 
+// ---------------------------------------------------------------- quick search in the header
+
+let sugg = [], suggAt = -1;
+function suggest() {
+  const q = $("#gq").value.trim().toLowerCase();
+  if (q.length < 2) { $("#suggest").hidden = true; sugg = []; return; }
+  const words = q.split(/\s+/);
+  const hits = state.rows.filter((r) => words.every((w) => r.lname.includes(w)));
+  hits.sort((a, b) => (b.lname.startsWith(q) - a.lname.startsWith(q)) || (b.qty || 0) - (a.qty || 0));
+  sugg = hits.slice(0, 8);
+  suggAt = -1;
+  $("#suggest").innerHTML = sugg.map((r, i) => `<li role="option" data-i="${i}"><span class="rq${r.quality ?? 1}">${esc(r.name)}</span><span>${money(r.min)}</span></li>`).join("")
+    + (hits.length > 8 ? `<li role="option" data-i="all" class="muted">All ${hits.length.toLocaleString()} matches ›</li>` : "");
+  $("#suggest").hidden = !sugg.length;
+}
+function pickSuggestion(i) {
+  const q = $("#gq").value.trim();
+  $("#suggest").hidden = true;
+  if (i === "all" || i < 0 || !sugg[i]) {
+    location.hash = "#" + new URLSearchParams({ v: "browse", r: state.realm.slug, q, sort: "-qty" });
+  } else {
+    location.hash = "#" + new URLSearchParams({ r: state.realm.slug, item: sugg[i].key });
+  }
+  $("#gq").value = "";
+  $("#gq").blur();
+}
+
 // ---------------------------------------------------------------- the address bar holds the view
 
 const FIELDS = ["q", "type", "subtype", "slot", "quality", "lmin", "lmax"];
 
-function hashFor(over) {
+function browseHash() {
   const p = new URLSearchParams();
+  p.set("v", "browse");
   p.set("r", state.realm?.slug || "");
   for (const f of FIELDS) if ($("#" + f).value) p.set(f, $("#" + f).value);
   if ($("#deals").checked) p.set("deals", "1");
+  if ($("#starred").checked) p.set("starred", "1");
   if (state.sort !== "name" || state.dir !== 1) p.set("sort", (state.dir < 0 ? "-" : "") + state.sort);
   if (state.page) p.set("p", state.page + 1);
-  const item = "item" in over ? over.item : new URLSearchParams(location.hash.slice(1)).get("item");
-  if (item) p.set("item", item);
   return "#" + p.toString();
 }
 
@@ -332,7 +624,28 @@ function update(resetPage = true) {
   if (resetPage) state.page = 0;
   filter();
   renderList();
-  history.replaceState(null, "", hashFor({ item: null }));
+  history.replaceState(null, "", browseHash());
+}
+
+function show(view) {
+  state.view = view;
+  for (const v of ["home", "browse", "farm", "item"]) $("#" + v).hidden = v !== view;
+  $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === view));
+}
+
+// browse filters from the address bar
+function readBrowse(p) {
+  for (const f of FIELDS) $("#" + f).value = p.get(f) ?? "";
+  fillSubtypes();
+  if (p.get("subtype")) $("#subtype").value = p.get("subtype");
+  $("#deals").checked = p.get("deals") === "1";
+  $("#starred").checked = p.get("starred") === "1";
+  const s = p.get("sort");
+  state.dir = s?.startsWith("-") ? -1 : 1;
+  state.sort = s ? s.replace(/^-/, "") : "name";
+  filter();
+  state.page = Math.max(0, (+p.get("p") || 1) - 1);
+  renderList();
 }
 
 async function route() {
@@ -341,65 +654,131 @@ async function route() {
   if (slug && slug !== state.realm?.slug) await loadRealm(slug);
   const item = p.get("item");
   if (item) return showItem(item);
-  $("#item").hidden = true;
-  $("#browse").hidden = false;
+  const v = p.get("v") || "home";
+  if (v === "browse") { show("browse"); readBrowse(p); }
+  else if (v === "farm") { show("farm"); renderFarm(); }
+  else { show("home"); renderHome(); }
 }
 
 // ---------------------------------------------------------------- start
 
 async function start() {
+  loadStars();
   try {
     state.realms = await getJSON("data/realms.json");
   } catch (_) {
     state.realms = [];
   }
   if (!state.realms.length) {
-    $("#browse").hidden = true;
     $("#empty").hidden = false;
-    $("#empty").textContent = "No scans published yet. Scan in game with AHSnap, /reload, then run publish.";
+    $("#empty").textContent = "No scans published yet. Scan in game with Crafter's Journal, /reload, and the sync publishes it.";
     return;
   }
+  state.farm = await getJSON("farming.json").catch(() => ({ zones: {}, items: {} }));
   $("#realm").innerHTML = state.realms.map((r) => `<option value="${esc(r.slug)}">${esc(r.label)}</option>`).join("");
   if (state.realms.length < 2) $("#realm").hidden = true;
 
   const p = new URLSearchParams(location.hash.slice(1));
   let saved = null;
   try { saved = localStorage.getItem("ahb.realm"); } catch (_) { /* storage is optional */ }
+  try { state.range = +(localStorage.getItem("ahb.range") ?? 14); } catch (_) { /* storage is optional */ }
   await loadRealm(p.get("r") || saved || state.realms[0].slug);
-  for (const f of FIELDS) if (p.get(f) != null) { $("#" + f).value = p.get(f); if (f === "type") fillSubtypes(); }
-  fillSubtypes();
-  if (p.get("subtype")) $("#subtype").value = p.get("subtype");
-  $("#deals").checked = p.get("deals") === "1";
-  const s = p.get("sort");
-  if (s) { state.dir = s.startsWith("-") ? -1 : 1; state.sort = s.replace(/^-/, ""); }
-  filter();
-  state.page = Math.max(0, (+p.get("p") || 1) - 1);
-  renderList();
   await route();
 
+  // browse controls
   let typing;
   $("#q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(update, 150); });
   $("#type").addEventListener("change", () => { fillSubtypes(); update(); });
-  for (const id of ["#subtype", "#slot", "#quality", "#deals"]) $(id).addEventListener("change", () => update());
+  for (const id of ["#subtype", "#slot", "#quality", "#deals", "#starred"]) $(id).addEventListener("change", () => update());
   for (const id of ["#lmin", "#lmax"]) $(id).addEventListener("input", () => update());
-  $("#realm").addEventListener("change", async (e) => { await loadRealm(e.target.value); fillSubtypes(); update(); });
-  document.querySelectorAll("#list th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+  $("#realm").addEventListener("change", async (e) => { await loadRealm(e.target.value); await route(); });
+  $$("#list th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;
     if (state.sort === k) state.dir = -state.dir;
-    else { state.sort = k; state.dir = k === "name" ? 1 : k === "qty" || k === "ilvl" || k === "req" ? -1 : 1; }
+    else { state.sort = k; state.dir = k === "name" ? 1 : ["qty", "req", "d1"].includes(k) ? -1 : 1; }
     update();
   }));
   $("#prev").addEventListener("click", () => { state.page--; update(false); window.scrollTo(0, 0); });
   $("#next").addEventListener("click", () => { state.page++; update(false); window.scrollTo(0, 0); });
-  const open = (ev) => {
+
+  // farm controls
+  $("#f-how").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-how]");
+    if (b) { state.how = b.dataset.how; renderFarm(); }
+  });
+  try { $("#f-lvl").value = localStorage.getItem("ahb.level") || ""; } catch (_) { /* storage is optional */ }
+  $("#f-lvl").addEventListener("input", () => {
+    try { localStorage.setItem("ahb.level", $("#f-lvl").value); } catch (_) { /* storage is optional */ }
+    renderFarm();
+  });
+
+  // item page
+  $("#back").addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#v=home"; });
+  $("#i-range").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-days]");
+    if (!b) return;
+    state.range = +b.dataset.days;
+    try { localStorage.setItem("ahb.range", state.range); } catch (_) { /* storage is optional */ }
+    drawCharts();
+  });
+  $("#i-star").addEventListener("click", () => {
+    const k = $("#i-star").dataset.key;
+    if (state.stars.has(k)) state.stars.delete(k); else state.stars.add(k);
+    saveStars();
+    setStarButton(state.byKey.get(k));
+  });
+
+  // anywhere: stars toggle, rows open their item (links inside rows open here, not on Wowhead)
+  document.addEventListener("click", (ev) => {
+    const s = ev.target.closest("button[data-star]");
+    if (s) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const k = s.dataset.star;
+      if (state.stars.has(k)) state.stars.delete(k); else state.stars.add(k);
+      saveStars();
+      const on = state.stars.has(k);
+      $$(`button[data-star="${CSS.escape(k)}"]`).forEach((b) => { b.classList.toggle("on", on); b.textContent = on ? "★" : "☆"; b.setAttribute("aria-pressed", on); });
+      if (state.view === "home") renderHome();
+      return;
+    }
     const tr = ev.target.closest("tr[data-key]");
     if (!tr) return;
     ev.preventDefault();
-    location.hash = hashFor({ item: tr.dataset.key });
-  };
-  $("#list tbody").addEventListener("click", open);
-  $("#list tbody").addEventListener("keydown", (ev) => { if (ev.key === "Enter") open(ev); });
-  $("#back").addEventListener("click", () => { location.hash = hashFor({ item: null }); });
+    location.hash = "#" + new URLSearchParams({ r: state.realm.slug, item: tr.dataset.key });
+  });
+  $("#list tbody").addEventListener("keydown", (ev) => {
+    const tr = ev.target.closest("tr[data-key]");
+    if (ev.key === "Enter" && tr) location.hash = "#" + new URLSearchParams({ r: state.realm.slug, item: tr.dataset.key });
+  });
+
+  // quick search: type, arrows, Enter; "/" jumps to it
+  $("#gq").addEventListener("input", suggest);
+  $("#gq").addEventListener("keydown", (ev) => {
+    const n = $$("#suggest li").length;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (!n) return;
+      suggAt = (suggAt + (ev.key === "ArrowDown" ? 1 : -1) + n) % n;
+      $$("#suggest li").forEach((li, i) => li.classList.toggle("on", i === suggAt));
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      const li = $$("#suggest li")[suggAt];
+      pickSuggestion(li ? (li.dataset.i === "all" ? "all" : +li.dataset.i) : (sugg.length === 1 ? 0 : "all"));
+    } else if (ev.key === "Escape") {
+      $("#suggest").hidden = true;
+      $("#gq").blur();
+    }
+  });
+  $("#suggest").addEventListener("mousedown", (ev) => {
+    const li = ev.target.closest("li");
+    if (li) { ev.preventDefault(); pickSuggestion(li.dataset.i === "all" ? "all" : +li.dataset.i); }
+  });
+  $("#gq").addEventListener("blur", () => setTimeout(() => { $("#suggest").hidden = true; }, 100));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) { ev.preventDefault(); $("#gq").focus(); }
+  });
+
   window.addEventListener("hashchange", route);
 }
 

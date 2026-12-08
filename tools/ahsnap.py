@@ -383,11 +383,6 @@ def ingest_realm(key, by_time, meta, realms_index):
     done = load(scans_path, [])
     have = {s[0] for s in done}
     new = sorted(t for t in by_time if t not in have)
-    if not new:
-        if key in realms_index:
-            realms_index[key]["label"] = realm_label(key)
-        return 0
-
     shards = {}
 
     def shard(item):
@@ -395,6 +390,16 @@ def ingest_realm(key, by_time, meta, realms_index):
         if i not in shards:
             shards[i] = load(os.path.join(d, "history", "%02d.json" % i), {})
         return shards[i]
+
+    if not new:
+        if key in realms_index:
+            realms_index[key]["label"] = realm_label(key)
+        # latest.json from before a new field: rebuild it from the same scan
+        current = load(os.path.join(d, "latest.json"), {})
+        if current and (LATEST_FIELDS != current.get("fields") or "dayT" not in current) and current.get("t") in by_time:
+            write_latest(d, key, by_time[current["t"]](), meta, shard)
+            print("  %s: latest.json rebuilt with the new fields" % key)
+        return 0
 
     latest = None
     for t in new:
@@ -425,21 +430,35 @@ def ingest_realm(key, by_time, meta, realms_index):
     return len(new)
 
 
+LATEST_FIELDS = ["key", "name", "quality", "ilvl", "req", "type", "subtype", "slot", "icon", "vendor",
+                 "qty", "auctions", "min", "market", "usual", "listings", "day", "week", "qday", "seen"]
+
+
 def write_latest(d, key, latest, meta, shard):
+    """day / week: the market price at one reference scan, the latest at least 20 h / 6.5 days back (dayT /
+    weekT say when: scans can be days apart, so the site names the date instead of saying "24 h");
+    qday: the quantity then; seen: how many scans have the item (how much to trust "usual")"""
     t, auctions, items = latest
     since = t - USUAL_DAYS * 86400
+    scan_times = [s[0] for s in load(os.path.join(d, "scans.json"), [])]
+    day_t = max((s for s in scan_times if s <= t - 20 * 3600), default=None)
+    week_t = max((s for s in scan_times if s <= t - int(6.5 * 86400)), default=None)
     rows = []
     for item, (qty, n, lo, mkt, _, listings) in items.items():
-        past = [h[2] for h in shard(item).get(item, []) if since <= h[0] < t and h[2]]
+        hist = shard(item).get(item, [])
+        past = [h[2] for h in hist if since <= h[0] < t and h[2]]
         usual = round(median(past)) if len(past) >= 2 else None
+        at = {h[0]: h for h in hist}
+        dayp, weekp = at.get(day_t), at.get(week_t)
         m = meta.get(item) or meta.get(item.split(".")[0]) or parse_item("")
         rows.append([item, m["name"] or ("Item " + item), m["quality"], m["ilvl"], m["req"], m["type"], m["subtype"],
-                     m["slot"], m["icon"], m["vendor"], qty, n, lo, mkt, usual, listings])
+                     m["slot"], m["icon"], m["vendor"], qty, n, lo, mkt, usual, listings,
+                     dayp[2] if dayp else None, weekp[2] if weekp else None, dayp[3] if dayp else None, len(hist)])
     rows.sort(key=lambda r: r[1].lower())
     save(os.path.join(d, "latest.json"), {
         "realm": key, "t": t, "auctions": auctions, "shards": SHARDS, "usualDays": USUAL_DAYS,
-        "fields": ["key", "name", "quality", "ilvl", "req", "type", "subtype", "slot", "icon", "vendor",
-                   "qty", "auctions", "min", "market", "usual", "listings"],
+        "dayT": day_t, "weekT": week_t,
+        "fields": LATEST_FIELDS,
         "items": rows,
     })
 

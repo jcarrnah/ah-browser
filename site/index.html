@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>AH Browser</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23e8b830'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23946f0c' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -11,13 +12,65 @@
 </head>
 <body>
 <header class="top">
-  <h1>AH Browser</h1>
-  <select id="realm" aria-label="Realm"></select>
-  <span id="fresh" class="muted"></span>
+  <a class="brand" href="#v=home"><span class="coin" aria-hidden="true"></span>AH Browser</a>
+  <nav class="tabs" aria-label="Sections">
+    <a href="#v=home" data-v="home">Home</a>
+    <a href="#v=browse" data-v="browse">Browse</a>
+    <a href="#v=farm" data-v="farm">Farm</a>
+  </nav>
+  <div class="search">
+    <input id="gq" type="search" placeholder="Find an item…  ( / )" aria-label="Find an item" autocomplete="off">
+    <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+  </div>
+  <select id="realm" aria-label="Auction house"></select>
+  <span id="fresh" class="fresh"></span>
 </header>
 
 <main>
-  <section id="browse">
+  <!-- Home: what's worth a look right now -->
+  <section id="home" class="view" hidden>
+    <div id="h-summary" class="summary"></div>
+
+    <div class="panel" id="h-watch">
+      <div class="panel-head"><h2>Wanted</h2><span class="hint">Star ★ any item to pin it here</span></div>
+      <div class="panel-body"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel" id="h-deals">
+        <div class="panel-head"><h2>Flips</h2><span class="hint">Lowest buyout well under its usual price · profit after the 5% AH cut</span></div>
+        <div class="panel-body"></div>
+      </div>
+      <div class="panel" id="h-vendor">
+        <div class="panel-head"><h2>Vendor flips</h2><span class="hint">Listed below what a vendor pays: buy, then sell to any vendor</span></div>
+        <div class="panel-body"></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel" id="h-up">
+        <div class="panel-head"><h2>Rising</h2><span class="hint">Market price vs a day ago</span></div>
+        <div class="panel-body"></div>
+      </div>
+      <div class="panel" id="h-down">
+        <div class="panel-head"><h2>Falling</h2><span class="hint">Market price vs a day ago</span></div>
+        <div class="panel-body"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="h-mats">
+      <div class="panel-head"><h2>Materials worth farming</h2><a class="more" href="#v=farm">All zones ›</a></div>
+      <div class="panel-body"></div>
+    </div>
+
+    <div class="panel" id="h-cats">
+      <div class="panel-head"><h2>Categories</h2></div>
+      <div class="panel-body tiles"></div>
+    </div>
+  </section>
+
+  <!-- Browse: every item, filtered -->
+  <section id="browse" class="view" hidden>
     <div class="filters">
       <input id="q" type="search" placeholder="Search items" aria-label="Search items" autocomplete="off">
       <select id="type" aria-label="Category"><option value="">All categories</option></select>
@@ -31,17 +84,19 @@
       <span class="lvl">Level <input id="lmin" type="number" min="0" max="100" aria-label="Minimum level"> –
         <input id="lmax" type="number" min="0" max="100" aria-label="Maximum level"></span>
       <label class="check"><input id="deals" type="checkbox"> Below usual</label>
+      <label class="check"><input id="starred" type="checkbox"> ★ Wanted</label>
     </div>
     <p id="count" class="muted"></p>
     <div class="table-wrap">
       <table id="list">
         <thead><tr>
+          <th class="star-col" aria-label="Wanted"></th>
           <th data-sort="name">Item</th>
           <th data-sort="req" class="num hide-s">Lvl</th>
-          <th data-sort="ilvl" class="num hide-s">iLvl</th>
           <th data-sort="qty" class="num">Available</th>
           <th data-sort="min" class="num">Lowest</th>
           <th data-sort="market" class="num hide-s">Market</th>
+          <th data-sort="d1" class="num hide-s">24 h</th>
           <th data-sort="vs" class="num hide-s">vs usual</th>
         </tr></thead>
         <tbody></tbody>
@@ -54,16 +109,53 @@
     </nav>
   </section>
 
-  <section id="item" hidden>
-    <button id="back" type="button" class="link">‹ Back to results</button>
-    <h2 id="i-name"></h2>
-    <p id="i-meta" class="muted"></p>
+  <!-- Farm: where the valuable materials are -->
+  <section id="farm" class="view" hidden>
+    <div class="filters">
+      <span class="seg" id="f-how" role="group" aria-label="Gathering">
+        <button type="button" data-how="">All</button><button type="button" data-how="herb">Herbs</button>
+        <button type="button" data-how="ore">Ore</button><button type="button" data-how="skin">Skinning</button>
+        <button type="button" data-how="cloth">Cloth</button><button type="button" data-how="elemental">Elemental</button>
+      </span>
+      <span class="lvl">My level <input id="f-lvl" type="number" min="1" max="60" aria-label="Your level"></span>
+    </div>
+    <p class="muted small">Zones ranked by what their materials sell for right now (market price, one of each), rising ones first in each zone. A guide, not a promise: how fast you gather matters more than the sum.</p>
+    <div id="f-zones" class="zones"></div>
+    <div class="panel" id="f-dust">
+      <div class="panel-head"><h2>Disenchanting</h2><span class="hint">Not farmed in a zone: break green and blue items of these levels</span></div>
+      <div class="panel-body"></div>
+    </div>
+  </section>
+
+  <!-- One item -->
+  <section id="item" class="view" hidden>
+    <button id="back" type="button" class="link">‹ Back</button>
+    <div class="item-head">
+      <div>
+        <h1 id="i-name"></h1>
+        <p id="i-meta" class="muted"></p>
+      </div>
+      <button id="i-star" type="button" class="star-btn" aria-pressed="false">☆ Want</button>
+    </div>
     <div class="stats" id="i-stats"></div>
-    <h3>Price history</h3>
-    <div id="i-chart" class="chart"></div>
-    <details id="i-hist-table"><summary>Show history as a table</summary><div class="table-wrap"><table></table></div></details>
-    <h3>Listings</h3>
-    <div class="table-wrap"><table id="i-listings"></table></div>
+    <div id="i-flip"></div>
+    <div id="i-farm"></div>
+    <div class="panel">
+      <div class="panel-head"><h2>Price history</h2>
+        <span class="seg" id="i-range" role="group" aria-label="Range">
+          <button type="button" data-days="7">7 d</button><button type="button" data-days="14">14 d</button><button type="button" data-days="0">All</button>
+        </span>
+      </div>
+      <div class="panel-body">
+        <div id="i-chart" class="chart"></div>
+        <div id="i-qty" class="chart qty"></div>
+        <details id="i-hist-table"><summary>Show history as a table</summary><div class="table-wrap"><table></table></div></details>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Listings</h2></div>
+      <div class="panel-body"><div class="table-wrap"><table id="i-listings"></table></div></div>
+    </div>
   </section>
 
   <p id="empty" class="muted" hidden></p>
