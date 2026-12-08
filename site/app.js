@@ -30,7 +30,7 @@ const HOW = { herb: "Herbalism", ore: "Mining", skin: "Skinning", cloth: "Cloth 
 const state = {
   realms: [], realm: null, data: null, rows: [], byKey: new Map(), byName: new Map(), shown: [],
   sort: "name", dir: 1, page: 0, history: {}, farm: { zones: {}, items: {} }, stars: new Set(),
-  how: "", range: 14, view: "home",
+  how: "", range: 14, view: "home", buffs: { kits: {} }, kitEdits: {},
 };
 
 // ---------------------------------------------------------------- formatting
@@ -242,12 +242,95 @@ function renderHome() {
   const order = ["Herb", "Metal & Stone", "Cloth", "Leather", "Enchanting", "Elemental", "Cooking", "Parts", "Consumable", "Recipe", "Armor", "Weapon", "Container"];
   const list = [...cats.values()].filter((c) => c.n >= 5)
     .sort((a, b) => ((order.indexOf(a.label) + 1) || 99) - ((order.indexOf(b.label) + 1) || 99) || b.n - a.n);
+  renderKitSummary();
   $("#h-cats .panel-body").innerHTML = list.map((c) => {
     const p = new URLSearchParams({ v: "browse", r: state.realm.slug, type: c.type });
     if (c.sub) p.set("subtype", c.sub);
     p.set("sort", "-qty");
     return `<a class="tile" href="#${p}"><b>${esc(c.label === "Other" ? "Other trade goods" : c.label)}</b><span>${c.n.toLocaleString()} items</span></a>`;
   }).join("");
+  refreshWowhead();
+}
+
+// ---------------------------------------------------------------- buffs
+
+// a kit's groups after this browser's edits: { name, core, items: [name] }
+function kitGroups(id) {
+  const kit = state.buffs.kits[id];
+  const ed = state.kitEdits[id] || { add: [], remove: [] };
+  const removed = new Set(ed.remove || []);
+  const groups = kit.groups.map((g) => ({ name: g.name, core: !!g.core, items: g.items.filter((n) => !removed.has(n)) }));
+  const added = (ed.add || []).filter((n) => !removed.has(n));
+  if (added.length) groups.push({ name: "Added", core: true, items: added });
+  return groups.filter((g) => g.items.length);
+}
+
+// the core kit: one of each, at the lowest buyout; { total, listed, count }
+function kitCost(id) {
+  let total = 0, listed = 0, count = 0;
+  for (const g of kitGroups(id)) if (g.core) for (const n of g.items) {
+    count++;
+    const r = state.byName.get(n);
+    if (r && r.min != null) { total += r.min; listed++; }
+  }
+  return { total, listed, count };
+}
+
+function loadKitEdits() {
+  try { state.kitEdits = JSON.parse(localStorage.getItem("ahb.kits") || "{}"); } catch (_) { state.kitEdits = {}; }
+}
+function saveKitEdits() {
+  try { localStorage.setItem("ahb.kits", JSON.stringify(state.kitEdits)); } catch (_) { /* storage is optional */ }
+}
+function editKit(id, name, add) {
+  const ed = state.kitEdits[id] || (state.kitEdits[id] = { add: [], remove: [] });
+  ed.add = (ed.add || []).filter((n) => n !== name);
+  ed.remove = (ed.remove || []).filter((n) => n !== name);
+  const inDefaults = state.buffs.kits[id].groups.some((g) => g.items.includes(name));
+  if (add && !inDefaults) ed.add.push(name);
+  if (!add && inDefaults) ed.remove.push(name);
+  saveKitEdits();
+}
+
+function renderKitSummary() {
+  const ids = Object.keys(state.buffs.kits || {});
+  $("#h-kits").hidden = !ids.length;
+  $("#h-kits .panel-body").innerHTML = ids.map((id) => {
+    const c = kitCost(id);
+    return `<a href="#v=buffs&k=${id}"><b>${esc(state.buffs.kits[id].label)}</b>${money(c.total)}
+      <span class="sub">${c.listed} of ${c.count} core items listed</span></a>`;
+  }).join("");
+}
+
+function renderBuffs() {
+  const ids = Object.keys(state.buffs.kits || {});
+  $("#kits").innerHTML = ids.map((id) => {
+    const c = kitCost(id);
+    const groups = kitGroups(id).map((g) => `<p class="kit-group">${esc(g.name)}${g.core ? "" : ' <span class="muted">· not in the kit price</span>'}</p>
+      <table class="rows"><tbody>${g.items.map((n) => {
+        const r = state.byName.get(n);
+        const rm = `<td class="star-col"><button type="button" class="rm" data-kit="${id}" data-kit-rm="${esc(n)}" aria-label="Remove ${esc(n)}">×</button></td>`;
+        if (!r) return `<tr class="missing"><td class="star-col"></td><td class="name">${esc(n)}<i>not listed</i></td><td></td><td></td><td></td>${rm}</tr>`;
+        return `<tr data-key="${esc(r.key)}"><td class="star-col">${star(r)}</td>
+          <td class="name">${whLink(r, esc(r.name))}<span class="sub">${(r.qty || 0).toLocaleString()} available</span></td>
+          <td class="num">${cellLabel("Lowest", money(r.min))}</td>
+          <td class="num hide-s">${cellLabel("Usual", money(r.usual))}</td>
+          <td class="num">${cellLabel("vs usual", pct(r.vs))}</td>${rm}</tr>`;
+      }).join("")}</tbody></table>`).join("");
+    return `<div class="panel kit" id="kit-${id}">
+      <div class="panel-head"><h2>${esc(state.buffs.kits[id].label)}</h2>
+        <span class="kit-total">Core kit ${money(c.total)} <span class="muted">· ${c.listed} of ${c.count} listed</span></span></div>
+      <div class="panel-body">${groups}
+        <form class="kit-add" data-kit="${id}"><input list="all-names" placeholder="Add an item to the ${esc(state.buffs.kits[id].label)} list" aria-label="Add an item">
+          <button type="submit">Add</button></form>
+        ${(state.kitEdits[id]?.add?.length || state.kitEdits[id]?.remove?.length) ? `<button type="button" class="kit-reset" data-kit-reset="${id}">Back to the default list</button>` : ""}
+      </div></div>`;
+  }).join("");
+  if (!$("#all-names").options.length) {
+    $("#all-names").innerHTML = [...state.byName.keys()].sort().map((n) => `<option value="${esc(n)}">`).join("");
+  }
+  const k = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (k && $("#kit-" + k)) $("#kit-" + k).scrollIntoView({ block: "start" });
   refreshWowhead();
 }
 
@@ -629,7 +712,7 @@ function update(resetPage = true) {
 
 function show(view) {
   state.view = view;
-  for (const v of ["home", "browse", "farm", "item"]) $("#" + v).hidden = v !== view;
+  for (const v of ["home", "browse", "buffs", "farm", "item"]) $("#" + v).hidden = v !== view;
   $$(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.v === view));
 }
 
@@ -657,6 +740,7 @@ async function route() {
   const v = p.get("v") || "home";
   if (v === "browse") { show("browse"); readBrowse(p); }
   else if (v === "farm") { show("farm"); renderFarm(); }
+  else if (v === "buffs") { show("buffs"); renderBuffs(); }
   else { show("home"); renderHome(); }
 }
 
@@ -675,6 +759,8 @@ async function start() {
     return;
   }
   state.farm = await getJSON("farming.json").catch(() => ({ zones: {}, items: {} }));
+  state.buffs = await getJSON("buffs.json").catch(() => ({ kits: {} }));
+  loadKitEdits();
   $("#realm").innerHTML = state.realms.map((r) => `<option value="${esc(r.slug)}">${esc(r.label)}</option>`).join("");
   if (state.realms.length < 2) $("#realm").hidden = true;
 
@@ -727,6 +813,24 @@ async function start() {
     saveStars();
     setStarButton(state.byKey.get(k));
   });
+
+  // buffs: remove (×), add (the box under each list), back to defaults
+  $("#kits").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const form = ev.target.closest("form[data-kit]");
+    const name = form.querySelector("input").value.trim();
+    const real = [...state.byName.keys()].find((n) => n.toLowerCase() === name.toLowerCase());
+    if (!name) return;
+    if (!real && !confirm(`"${name}" isn't on the auction house right now. Add it anyway?`)) return;
+    editKit(form.dataset.kit, real || name, true);
+    renderBuffs();
+  });
+  $("#kits").addEventListener("click", (ev) => {
+    const rm = ev.target.closest("button[data-kit-rm]");
+    const reset = ev.target.closest("button[data-kit-reset]");
+    if (rm) { ev.stopPropagation(); editKit(rm.dataset.kit, rm.dataset.kitRm, false); renderBuffs(); }
+    if (reset) { delete state.kitEdits[reset.dataset.kitReset]; saveKitEdits(); renderBuffs(); }
+  }, true);
 
   // anywhere: stars toggle, rows open their item (links inside rows open here, not on Wowhead)
   document.addEventListener("click", (ev) => {

@@ -16,6 +16,7 @@
   <nav class="tabs" aria-label="Sections">
     <a href="#v=home" data-v="home">Home</a>
     <a href="#v=browse" data-v="browse">Browse</a>
+    <a href="#v=buffs" data-v="buffs">Buffs</a>
     <a href="#v=farm" data-v="farm">Farm</a>
   </nav>
   <div class="search">
@@ -30,6 +31,11 @@
   <!-- Home: what's worth a look right now -->
   <section id="home" class="view" hidden>
     <div id="h-summary" class="summary"></div>
+
+    <div class="panel" id="h-kits">
+      <div class="panel-head"><h2>Buffs</h2><span class="hint">Core kit: one of each, at the lowest buyout</span><a class="more" href="#v=buffs">Lists ›</a></div>
+      <div class="panel-body kit-sum"></div>
+    </div>
 
     <div class="panel" id="h-watch">
       <div class="panel-head"><h2>Wanted</h2><span class="hint">Star ★ any item to pin it here</span></div>
@@ -107,6 +113,13 @@
       <span id="page" class="muted"></span>
       <button id="next" type="button">Next ›</button>
     </nav>
+  </section>
+
+  <!-- Buffs: consumables per class -->
+  <section id="buffs" class="view" hidden>
+    <p class="muted small">Prices are each, from the last scan. Add or remove items with the box under each list and ×: your changes stay in this browser. "Not listed" = nobody is selling it right now.</p>
+    <div class="grid2" id="kits"></div>
+    <datalist id="all-names"></datalist>
   </section>
 
   <!-- Farm: where the valuable materials are -->

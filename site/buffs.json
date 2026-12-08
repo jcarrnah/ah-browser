@@ -1,0 +1,41 @@
+{
+  "_about": "Default buff lists per class, by item name, in groups. The site lets each browser add or remove items on top of these. core = what the kit price adds up (one of each).",
+  "kits": {
+    "rogue": {
+      "label": "Rogue",
+      "groups": [
+        { "name": "Core", "core": true, "items": [
+          "Elixir of the Mongoose", "Winterfall Firewater", "Juju Power", "Juju Might",
+          "Grilled Squid", "Smoked Desert Dumplings", "Elemental Sharpening Stone", "Dense Sharpening Stone",
+          "Rumsey Rum Black Label" ] },
+        { "name": "Raid night extras", "items": [
+          "Flask of the Titans", "Ground Scorpok Assay", "R.O.I.D.S.", "Spirit of Zanza",
+          "Elixir of Fortitude", "Elixir of Greater Agility" ] },
+        { "name": "Survival", "items": [
+          "Major Healing Potion", "Thistle Tea", "Free Action Potion", "Limited Invulnerability Potion",
+          "Swiftness Potion", "Heavy Runecloth Bandage", "Greater Stoneshield Potion" ] },
+        { "name": "Explosives", "items": [ "Thorium Grenade", "Goblin Sapper Charge", "Dense Dynamite" ] },
+        { "name": "Resistances", "items": [
+          "Greater Fire Protection Potion", "Greater Frost Protection Potion", "Greater Shadow Protection Potion",
+          "Greater Nature Protection Potion", "Greater Arcane Protection Potion" ] }
+      ]
+    },
+    "mage": {
+      "label": "Mage",
+      "groups": [
+        { "name": "Core", "core": true, "items": [
+          "Greater Arcane Elixir", "Elixir of Frost Power", "Greater Firepower Elixir", "Brilliant Wizard Oil",
+          "Runn Tum Tuber Surprise", "Nightfin Soup", "Mageblood Potion" ] },
+        { "name": "Raid night extras", "items": [
+          "Flask of Supreme Power", "Flask of Distilled Wisdom", "Cerebral Cortex Compound", "Spirit of Zanza",
+          "Elixir of the Sages", "Elixir of Greater Intellect", "Wizard Oil" ] },
+        { "name": "Mana and survival", "items": [
+          "Major Mana Potion", "Superior Mana Potion", "Dark Rune", "Demonic Rune", "Major Healing Potion",
+          "Major Rejuvenation Potion", "Free Action Potion", "Limited Invulnerability Potion" ] },
+        { "name": "Resistances", "items": [
+          "Greater Fire Protection Potion", "Greater Frost Protection Potion", "Greater Shadow Protection Potion",
+          "Greater Nature Protection Potion", "Greater Arcane Protection Potion" ] }
+      ]
+    }
+  }
+}

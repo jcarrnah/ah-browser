@@ -231,3 +231,19 @@ details .table-wrap { margin-top: 8px; color: var(--ink); }
   .search { flex-basis: 100%; max-width: none; order: 5; }
   .zone .total { margin-left: 0; flex-basis: 100%; }
 }
+
+/* ---------------------------------------------------------------- buffs */
+.kit-sum { display: flex; flex-wrap: wrap; gap: 10px; }
+.kit-sum a { flex: 1 1 220px; text-decoration: none; color: var(--ink); padding: 8px 12px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); }
+.kit-sum a:hover { border-color: var(--line-2); }
+.kit-sum b { font: 700 16px var(--serif); color: var(--title); display: block; }
+.kit-group { margin: 10px 0 2px; font: 700 13px var(--serif); color: var(--ink-2); text-transform: uppercase; letter-spacing: .05em; }
+.kit .missing .name { color: var(--ink-3); }
+.kit .missing .name i { font-style: normal; font-size: 12px; margin-left: 6px; color: var(--ink-3); border: 1px dashed var(--line); border-radius: 4px; padding: 0 5px; }
+.kit .rm { background: none; border: 0; color: var(--ink-3); cursor: pointer; font-size: 15px; padding: 0 4px; }
+.kit .rm:hover { color: var(--bad); }
+.kit-add { display: flex; gap: 6px; margin-top: 10px; }
+.kit-add input { flex: 1; background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; min-height: 34px; }
+.kit-add button { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.kit-total { margin-left: auto; font-size: 13px; color: var(--ink-2); }
+.kit-reset { background: none; border: 0; color: var(--ink-3); cursor: pointer; font-size: 12px; text-decoration: underline; padding: 0; margin-top: 8px; }
