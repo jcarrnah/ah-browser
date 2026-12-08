@@ -247,3 +247,10 @@ details .table-wrap { margin-top: 8px; color: var(--ink); }
 .kit-add button { background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
 .kit-total { margin-left: auto; font-size: 13px; color: var(--ink-2); }
 .kit-reset { background: none; border: 0; color: var(--ink-3); cursor: pointer; font-size: 12px; text-decoration: underline; padding: 0; margin-top: 8px; }
+
+a.map { font-size: 12.5px; font-family: system-ui, sans-serif; font-weight: 600; text-decoration: none; padding: 1px 7px; border: 1px solid var(--line-2); border-radius: 5px; color: var(--accent); white-space: nowrap; }
+a.map:hover { background: #3a2c12; }
+.callout h3 a.map { margin-left: 8px; vertical-align: 1px; }
+.spots { margin: 8px 0 2px; padding-left: 18px; color: var(--ink-2); font-size: 13px; }
+.spots li { margin: 2px 0; }
+.spots b { color: var(--ink); font-weight: 600; }

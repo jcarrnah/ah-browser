@@ -346,10 +346,23 @@ function farmRows() {
   return out;
 }
 
+// Wowhead's interactive zone map (herb and ore nodes, NPCs) and an item's own page (drop and gather sources)
+const zoneMap = (z) => { const lv = state.farm.zones[z]; return lv && lv[2] ? `https://www.wowhead.com/${WOWHEAD}/zone=${lv[2]}` : null; };
+const mapLink = (href, text = "Map ›") => href ? `<a class="map" href="${href}" target="_blank" rel="noopener">${text}</a>` : "";
+
 function zonesText(info, n) {
   if (!info.zones?.length) return info.note || "";
   const z = info.zones.slice(0, n).join(", ");
   return info.zones.length > n ? z + "…" : z;
+}
+
+// the known farm spots in one zone, for its card
+function spotsIn(z) {
+  const lines = [];
+  for (const m of z.mats) for (const [zone, where] of m.info.spots || []) {
+    if (zone === z.name) lines.push(`<li><b>${esc(m.r.name)}</b>: ${esc(where)}</li>`);
+  }
+  return lines.length ? `<ul class="spots">${lines.join("")}</ul>` : "";
 }
 
 function renderFarm() {
@@ -371,11 +384,12 @@ function renderFarm() {
     const fit = lvl && z.lv && lvl >= z.lv[0] && lvl <= z.lv[1] + 3;
     return `<div class="panel zone${fit ? " fit" : ""}">
       <div class="panel-head"><h3>${esc(z.name)}</h3><span class="lv">${z.lv ? `Level ${z.lv[0]}–${z.lv[1]}` : ""}</span>
+        ${mapLink(zoneMap(z.name))}
         <span class="total">${money(z.total)} <span class="muted">for one of each</span></span></div>
       <div class="panel-body">${rowsTable(z.mats.slice(0, 6).map((m) => m.r), [
         [(r) => money(r.market)],
         [(r) => pct(r.vs, "gain")],
-      ], "")}${z.mats.length > 6 ? `<p class="empty-note">+ ${z.mats.length - 6} more</p>` : ""}</div></div>`;
+      ], "")}${z.mats.length > 6 ? `<p class="empty-note">+ ${z.mats.length - 6} more</p>` : ""}${spotsIn(z)}</div></div>`;
   }).join("") : '<p class="empty-note">No zones match.</p>';
 
   const dust = farmRows().filter((m) => m.info.how === "disenchant" && m.r.market).sort((a, b) => b.r.market - a.r.market);
@@ -485,8 +499,12 @@ async function showItem(key) {
   if (r.vflip) callouts.push(`<div class="callout"><h3>Vendor flip</h3><p>Listed at ${money(r.min)}, a vendor pays ${money(r.vendor)}: <b class="pos">${money(r.vflip)}</b> each, no waiting.</p></div>`);
   $("#i-flip").innerHTML = callouts.join("");
   const fi = state.farm.items?.[r.name];
-  $("#i-farm").innerHTML = fi ? `<div class="callout"><h3>Where to get it · ${esc(HOW[fi.how])}</h3>
-    <p>${fi.zones.map((z) => { const lv = state.farm.zones[z]; return `${esc(z)}${lv ? ` <span class="muted">(${lv[0]}–${lv[1]})</span>` : ""}`; }).join(", ")}</p>
+  const itemMap = `https://www.wowhead.com/${WOWHEAD}/item=${itemId(r.key)}`;
+  $("#i-farm").innerHTML = fi ? `<div class="callout"><h3>Where to get it · ${esc(HOW[fi.how])}
+      ${mapLink(itemMap, "What drops or gathers it, with maps ›")}</h3>
+    ${(fi.spots || []).length ? `<ul class="spots">${fi.spots.map(([z, where]) => `<li><b>${esc(z)}</b>: ${esc(where)} ${mapLink(zoneMap(z), "map ›")}</li>`).join("")}</ul>` : ""}
+    <p>${fi.zones.map((z) => { const lv = state.farm.zones[z]; const href = zoneMap(z);
+      return `${href ? `<a href="${href}" target="_blank" rel="noopener">${esc(z)}</a>` : esc(z)}${lv ? ` <span class="muted">(${lv[0]}–${lv[1]})</span>` : ""}`; }).join(", ")}</p>
     ${fi.note ? `<p class="muted">${esc(fi.note)}</p>` : ""}</div>` : "";
 
   if (!r.listings.length) {
