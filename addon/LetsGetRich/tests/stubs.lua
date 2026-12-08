@@ -25,6 +25,9 @@ ConsoleExec = function() end
 GetZoneText = function() return "Orgrimmar" end
 GetSubZoneText = function() return "Valley of Strength" end
 IsAddOnLoaded = function() return false end
+instance = nil -- "party", "raid"... when inside one
+IsInInstance = function() return instance ~= nil, instance or "none" end
+GetCVarDefault = function(n) return CVarDefaults and CVarDefaults[n] end
 
 fails, total = 0, 0
 function check(label, cond)
@@ -41,6 +44,6 @@ function Load()
   for _, f in ipairs({ "Core.lua", "Share.lua", "Items.lua", "Graphics.lua" }) do
     assert(loadfile(f))("LetsGetRich", ns)
   end
-  ns.GraphicsUI = { Toggle = function() end }
+  ns.GraphicsUI = { Toggle = function() end, ToggleMore = function() end }
   return ns
 end
