@@ -379,29 +379,44 @@ def write_characters(wow):
     and the BiS lists it read from OneForAll. Only on the user's own site, which is behind Cloudflare Access.
     True when it changed."""
     chars, bis = {}, {}
-    for path in find_saved(wow, "LetsGetRich.lua"):
+    # every saved copy, the game's .bak backups too: a full exit with the first addon version saved empty gear and
+    # quest history, so each character takes its newest copy, with empty fields filled from the newest copy that has them
+    records = {}
+    for path in find_saved(wow, "LetsGetRich.lua") + find_saved(wow, "LetsGetRich.lua.bak"):
         db = read_var(path, "LetsGetRichDB")
         for cls, specs in (db.get("bis") or {}).items():
-            bis[cls] = specs
+            if specs and cls not in bis:      # the live file comes before its backup
+                bis[cls] = specs
         for guid, c in (db.get("chars") or {}).items():
-            if not isinstance(c, dict) or (guid in chars and (chars[guid].get("t") or 0) >= (c.get("t") or 0)):
-                continue
-            gear = c.get("gear") or {}
-            items = gear.items() if isinstance(gear, dict) else enumerate(gear, 1)
-            done = c.get("completed") or ""
-            # Forever names are "First Surname": the game hands the surname back as the realm
-            full = " ".join(x for x in (c.get("name"), c.get("realm")) if x)
-            chars[guid] = {
-                "guid": guid, "name": full, "realm": c.get("realm"), "class": c.get("class"),
-                "race": c.get("race"), "faction": c.get("faction"), "level": c.get("level"), "zone": c.get("zone"),
-                "money": c.get("money"), "t": c.get("t"),
-                "gear": {str(k): parse_link(v) for k, v in items if isinstance(v, str) and parse_link(v)},
-                "quests": [q for q in as_list(c.get("quests")) if isinstance(q, dict)],
-                "completed": [int(x) for x in str(done).split(",") if x.strip().isdigit()],
-            }
+            if isinstance(c, dict):
+                records.setdefault(guid, []).append(c)
+    path = os.path.join(DATA, "characters.json")
+    before = {c["guid"]: c for c in (load(path, None) or {}).get("chars", [])}
+    for guid, copies in records.items():
+        copies.sort(key=lambda c: -(c.get("t") or 0))
+        c = dict(copies[0])
+        for field in ("gear", "completed", "quests"):
+            if not c.get(field):
+                c[field] = next((o[field] for o in copies if o.get(field)), c.get(field))
+        gear = c.get("gear") or {}
+        items = gear.items() if isinstance(gear, dict) else enumerate(gear, 1)
+        done = c.get("completed") or ""
+        # Forever names are "First Surname": the game hands the surname back as the realm
+        full = " ".join(x for x in (c.get("name"), c.get("realm")) if x)
+        chars[guid] = {
+            "guid": guid, "name": full, "realm": c.get("realm"), "class": c.get("class"),
+            "race": c.get("race"), "faction": c.get("faction"), "level": c.get("level"), "zone": c.get("zone"),
+            "money": c.get("money"), "t": c.get("t"),
+            "gear": {str(k): parse_link(v) for k, v in items if isinstance(v, str) and parse_link(v)},
+            "quests": [q for q in as_list(c.get("quests")) if isinstance(q, dict)],
+            "completed": [int(x) for x in str(done).split(",") if x.strip().isdigit()],
+        }
+        # still empty in every copy (the backups roll over): keep what the site had
+        for field in ("gear", "completed"):
+            if not chars[guid][field] and before.get(guid, {}).get(field):
+                chars[guid][field] = before[guid][field]
     out = {"chars": sorted(chars.values(), key=lambda c: -(c.get("level") or 0)), "bis": bis,
            "names": bis_names(bis)}
-    path = os.path.join(DATA, "characters.json")
     if load(path, None) == out:
         return False
     save(path, out)

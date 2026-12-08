@@ -74,25 +74,42 @@ function C.Bis(class)
   return next(out) and out or nil
 end
 
-function C.Save()
+-- atLogout: by PLAYER_LOGOUT on a real exit the game has already unloaded the equipment and the quest history (every
+-- slot reads empty), so then nothing that reads empty replaces what was saved while playing
+function C.Save(atLogout)
   local guid = call(UnitGUID, "player")
   if not guid then return end
   local name, realm = call(UnitFullName, "player")
   local _, class = call(UnitClass, "player")
   local _, race = call(UnitRace, "player")
   ns.db.chars = type(ns.db.chars) == "table" and ns.db.chars or {}
-  ns.db.chars[guid] = {
+  local old = type(ns.db.chars[guid]) == "table" and ns.db.chars[guid] or {}
+  local new = {
     name = name or call(UnitName, "player"), realm = realm or call(GetRealmName), class = class, race = race,
     faction = call(UnitFactionGroup, "player"), level = call(UnitLevel, "player"),
     zone = call(GetRealZoneText) or call(GetZoneText), money = call(GetMoney), t = call(time),
     gear = C.Gear(), quests = C.QuestLog(), completed = C.Completed(),
   }
+  if next(new.gear) == nil and old.gear then new.gear = old.gear end
+  if new.completed == "" and old.completed then new.completed = old.completed end
+  if atLogout and old.quests then new.quests = old.quests end
+  if atLogout and not new.zone then new.zone = old.zone end
+  ns.db.chars[guid] = new
   if class then
     ns.db.bis = type(ns.db.bis) == "table" and ns.db.bis or {}
     ns.db.bis[class] = C.Bis(class) or ns.db.bis[class]
   end
 end
 
--- at login (the quest log fills a moment later) and when the game is about to write the saved data
+-- while playing: at login (the quest log fills a moment later), after gear or quest changes (a few seconds later,
+-- once per burst), and once more when the game is about to write the saved data
+local pending = false
+local function Soon()
+  if pending then return end
+  pending = true
+  ns.After(3, function() pending = false; pcall(C.Save) end)
+end
 ns.On("PLAYER_LOGIN", function() ns.After(10, function() pcall(C.Save) end) end)
-ns.On("PLAYER_LOGOUT", function() pcall(C.Save) end)
+for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_LEVEL_UP",
+  "ZONE_CHANGED_NEW_AREA" }) do ns.On(e, Soon) end
+ns.On("PLAYER_LOGOUT", function() pcall(C.Save, true) end)

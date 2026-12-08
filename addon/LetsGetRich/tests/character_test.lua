@@ -46,6 +46,23 @@ check("finished quest marked", c and c.quests[2].done == true and c.quests[1].do
 check("completed ids sorted", c and c.completed == "12,300,5000")
 check("bis from OneForAll", LetsGetRichDB.bis and LetsGetRichDB.bis.ROGUE and LetsGetRichDB.bis.ROGUE.Combat.head[1] == 22718)
 
+-- a real exit: by PLAYER_LOGOUT the gear and quest history read empty; what was saved before stays
+local realGear, realLog, realDone = GetInventoryItemLink, C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetAllCompletedQuestIDs
+GetInventoryItemLink = function() return nil end
+C_QuestLog.GetNumQuestLogEntries = function() return 0 end
+C_QuestLog.GetAllCompletedQuestIDs = function() return {} end
+Fire("PLAYER_LOGOUT")
+c = LetsGetRichDB.chars["Player-6934-0434E445"]
+check("exit keeps the gear", c.gear[1] and c.gear[1]:find("item:19984"))
+check("exit keeps finished quests", c.completed == "12,300,5000")
+check("exit keeps the quest log", #c.quests == 2)
+GetInventoryItemLink, C_QuestLog.GetNumQuestLogEntries, C_QuestLog.GetAllCompletedQuestIDs = realGear, realLog, realDone
+-- while playing, an empty log is real (all quests turned in)
+C_QuestLog.GetNumQuestLogEntries = function() return 0 end
+Fire("QUEST_TURNED_IN")
+check("empty log while playing is saved", #LetsGetRichDB.chars["Player-6934-0434E445"].quests == 0)
+C_QuestLog.GetNumQuestLogEntries = realLog
+
 -- without OneForAll: the character is still saved, and the BiS lists from before are kept
 OneForAll_API = nil
 Fire("PLAYER_LOGOUT")
@@ -57,7 +74,7 @@ C_QuestLog = nil
 GetNumQuestLogEntries = function() return 1 end
 GetQuestLogTitle = function() return "Old Quest", 30, nil, false, nil, 1, nil, 777 end
 GetQuestsCompleted = function() return { [5] = true, [3] = true } end
-Fire("PLAYER_LOGOUT")
+Fire("QUEST_ACCEPTED")   -- while playing
 c = LetsGetRichDB.chars["Player-6934-0434E445"]
 check("old quest log API", #c.quests == 1 and c.quests[1].id == 777 and c.quests[1].done == true)
 check("old completed API", c.completed == "3,5")
