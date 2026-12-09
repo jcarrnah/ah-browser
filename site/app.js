@@ -867,43 +867,71 @@ function biggestUpgrades(c, spec, high, all) {
   return out.sort((a, b) => Math.round(b.gain * 20) - Math.round(a.gain * 20) || b.ready - a.ready || b.easy - a.easy || a.rank - b.rank);
 }
 
-// the prerequisites of a quest (quests.json) you haven't done, first step first: [{ id, q }]. "pre1" is one-of (any
-// done is enough, else the first one known is the way in), "preAll" needs every one.
-function questSteps(qid, done, seen = new Set()) {
-  const q = state.quests.quests[qid];
+// a quest (quests.json) of your faction and class
+const forMe = (q, c) => q && mine(SIDE[q.side], c) && (!q.classes || q.classes & (CLASS_BIT[c.class] || 0));
+
+// the prerequisites of a quest you haven't done, first step first: [{ id, q }]. "pre1" is one-of (any done is enough,
+// else yours of them is the way in: Forever lists one per faction and class), "preAll" needs every one.
+function questSteps(qid, c, done, seen = new Set()) {
+  const Q = state.quests.quests;
+  const q = Q[qid];
   if (!q || seen.has(qid)) return [];
   seen.add(qid);
   const out = [];
   const need = [...q.preAll];
-  if (q.pre1.length && !q.pre1.some((p) => done.has(p))) need.push(q.pre1.find((p) => state.quests.quests[p]) ?? q.pre1[0]);
+  if (q.pre1.length && !q.pre1.some((p) => done.has(p))) need.push(q.pre1.find((p) => forMe(Q[p], c)) ?? q.pre1.find((p) => Q[p]) ?? q.pre1[0]);
   for (const p of need) {
     if (done.has(p)) continue;
-    out.push(...questSteps(p, done, seen));
-    if (!out.some((s) => s.id === p)) out.push({ id: p, q: state.quests.quests[p] });
+    out.push(...questSteps(p, c, done, seen));
+    if (!out.some((s) => s.id === p)) out.push({ id: p, q: Q[p] });
   }
   return out;
 }
 
-// upgrades a quest rewards, best BiS rank first: [{ id, g, qid, q, steps, dungeon, raid, state }], one row per item
-// (its quest for your faction and class that you haven't done; an item whose quest you've done is in your bags)
+// the Dungeon Set 1 -> 2 (T0 -> T0.5) quests: you hand in your set pieces for the new ones
+const SET_UPGRADE = new Set(["An Earnest Proposition", "Just Compensation", "Anthion's Parting Words", "Saving the Best for Last"]);
+
+// quests whose rewards beat what you wear, by the best BiS rank among them: [{ qid, q, ups: [{ id, name, g }], steps,
+// dungeon, raid, set, state }]. A reward whose quest you've done is in your bags, so it's left out.
 function questUpgrades(c, spec, high) {
   const done = new Set(c.completed || []);
   const inLog = new Set((c.quests || []).map((q) => q.id));
-  const bit = CLASS_BIT[c.class] || 0;
-  const out = [];
+  const byQuest = new Map();
   for (const [sid, it] of Object.entries(state.quests.items || {})) {
     const id = +sid;
     if (it.quests.some((qid) => done.has(qid))) continue;
     const g = itemGain(c, spec, id, high);
     if (!g) continue;
-    const qid = it.quests.find((x) => { const q = state.quests.quests[x]; return q && mine(SIDE[q.side], c) && (!q.classes || q.classes & bit); });
+    const qid = it.quests.find((x) => forMe(state.quests.quests[x], c));
     if (qid == null) continue;
-    const q = state.quests.quests[qid];
-    const steps = questSteps(qid, done).filter((s) => s.id !== qid);
-    out.push({ id, name: it.name, g, qid, q, steps, dungeon: state.qDungeon.get(qid), raid: q.raid,
-      state: inLog.has(qid) ? "log" : steps.length ? "chain" : (c.level || 1) >= q.req ? "can" : "later" });
+    if (!byQuest.has(qid)) byQuest.set(qid, []);
+    byQuest.get(qid).push({ id, name: it.name, g });
   }
-  return out.sort((a, b) => a.g.rank - b.g.rank || b.g.gain - a.g.gain || a.q.level - b.q.level);
+  const out = [...byQuest.entries()].map(([qid, ups]) => {
+    const q = state.quests.quests[qid];
+    const steps = questSteps(qid, c, done).filter((s) => s.id !== qid);
+    ups.sort((a, b) => a.g.rank - b.g.rank || b.g.gain - a.g.gain);
+    return { qid, q, ups, steps, dungeon: state.qDungeon.get(qid), raid: q.raid, set: SET_UPGRADE.has(q.name),
+      state: inLog.has(qid) ? "log" : steps.length ? "chain" : (c.level || 1) >= q.req ? "can" : "later" };
+  });
+  return out.sort((a, b) => a.ups[0].g.rank - b.ups[0].g.rank || b.ups.length - a.ups.length || b.ups[0].g.gain - a.ups[0].g.gain);
+}
+
+// hand-in item id -> the set upgrade quests that take it: [{ qid, q, gets: [item ids] }] (your faction and class)
+function setUpgradesFor(c) {
+  const out = new Map();
+  for (const [sid, it] of Object.entries(state.quests.items || {})) {
+    const qid = it.quests.find((x) => forMe(state.quests.quests[x], c));
+    const q = state.quests.quests[qid];
+    if (!q || !SET_UPGRADE.has(q.name)) continue;
+    for (const [need] of q.need || []) {
+      if (!out.has(need)) out.set(need, new Map());
+      const m = out.get(need);
+      if (!m.has(qid)) m.set(qid, { qid, q, gets: [] });
+      m.get(qid).gets.push(+sid);
+    }
+  }
+  return out;
 }
 
 // who gives a quest and where, for your faction: "Name · Zone 79.1, 79.0"
@@ -981,19 +1009,27 @@ async function renderChar(p) {
   const qups = specs.length ? questUpgrades(c, spec, high) : [];
   const QTOP = 10;
   $("#c-quests").hidden = !specs.length;
+  const wornIds = new Set(Object.values(c.gear || {}).map((g) => g?.[0]));
+  const upTag = (u) => `${itemA(u.id, u.name)} <span class="src">${SLOT_LABEL[u.g.slot]}</span> ${u.g.rank === 0 ? '<span class="rank bis">BiS</span>' : `<span class="rank">#${u.g.rank + 1} of ${u.g.size}</span>`}`;
   $("#c-quests .panel-body").innerHTML = qups.length ? `<table class="rows up-list q-ups"><tbody>${qups.slice(0, QTOP).map((x, i) => {
     const next = x.steps[0];
     const where = next ? next.q : x.q;
-    const kind = x.raid ? `<span class="tag hot">Raid: ${esc(x.raid)}</span>` : x.dungeon ? `<a class="tag hot" href="${planHref(x.dungeon)}">Dungeon: ${esc(x.dungeon)}</a>` : "";
+    const kind = x.set ? '<span class="tag hot" title="Dungeon Set 1 → Dungeon Set 2: you hand in your set pieces">T0 → T0.5</span>'
+      : x.raid ? `<span class="tag hot">Raid: ${esc(x.raid)}</span>` : x.dungeon ? `<a class="tag hot" href="${planHref(x.dungeon)}">Dungeon: ${esc(x.dungeon)}</a>` : "";
     const st = { log: '<span class="rank bis">in your log</span>', can: "", later: `<span class="rank off">level ${x.q.req}</span>`,
       chain: `<span class="rank">chain: ${x.steps.length} step${x.steps.length > 1 ? "s" : ""} first</span>` }[x.state];
+    // a set upgrade: the pieces it takes, ✓ the ones you wear (others may be in your bags), else where they drop
+    const hand = x.set && x.q.need ? `<span class="sub">Hand in: ${x.q.need.map(([id, name]) => wornIds.has(id)
+      ? `<span class="ok">✓</span> ${itemA(id, name)}` : `${itemA(id, name)}${whereFrom(id, c).length ? ` <span class="muted">(${esc(whereFrom(id, c)[0])})</span>` : ""}`).join(", ")}</span>
+      ${x.q.text ? `<span class="sub muted">${esc(x.q.text)}</span>` : ""}` : "";
     return `<tr><td class="star-col"><span class="num-badge">${i + 1}</span></td>
-      <td class="name">${itemA(x.id, x.name)} <span class="src">${SLOT_LABEL[x.g.slot]}</span> ${x.g.rank === 0 ? '<span class="rank bis">BiS</span>' : `<span class="rank">#${x.g.rank + 1} of ${x.g.size}</span>`}
+      <td class="name">${x.ups.map(upTag).join('<span class="muted"> + </span>')}
         <span class="sub">${whA("quest", x.qid, x.q.name)} <span class="muted">(${x.q.level})</span> ${st}${kind}</span>
+        ${hand}
         ${next ? `<span class="sub">${inLog.has(next.id) ? "Next, in your log:" : "Start with"} ${whA("quest", next.id, next.q?.name || `quest ${next.id}`)}${next.q ? ` <span class="muted">(${next.q.level})</span>` : ""}</span>` : ""}
         ${where && giverText(where, c) ? `<span class="sub">From ${giverText(where, c)}</span>` : ""}</td></tr>`;
   }).join("")}</tbody></table>${qups.length > QTOP ? `<details class="more-ups"><summary>${qups.length - QTOP} more</summary><ul class="ups">${qups.slice(QTOP).map((x) =>
-    `<li>${itemA(x.id, x.name)} <span class="src">${SLOT_LABEL[x.g.slot]} · #${x.g.rank + 1}</span> ${whA("quest", x.qid, x.q.name)}${x.dungeon ? ` <span class="tag">${esc(x.dungeon)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}`
+    `<li>${x.ups.map((u) => `${itemA(u.id, u.name)} <span class="src">${SLOT_LABEL[u.g.slot]} · #${u.g.rank + 1}</span>`).join(", ")} ${whA("quest", x.qid, x.q.name)}${x.dungeon ? ` <span class="tag">${esc(x.dungeon)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}`
     : '<p class="empty-note">No quest rewards beat what you wear (for your level).</p>';
 
   // overview: farm plan, top 5
@@ -1012,7 +1048,10 @@ async function renderChar(p) {
     `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td><td class="name">${enchantLine(c, spec, x)}</td></tr>`).join("")}</tbody></table>`
     : '<p class="empty-note ok">✓ Every slot has its BiS enchant.</p>';
 
-  // gear tab
+  // gear tab; a worn Dungeon Set 1 piece says which quest turns it into Set 2
+  const setUps = setUpgradesFor(c);
+  const setNote = (id) => !setUps.has(id) ? "" : [...setUps.get(id).values()].map((u) =>
+    `<span class="ench">T0.5: ${u.gets.map((g) => itemA(g)).join(", ")} via ${whA("quest", u.qid, u.q.name)}${done.has(u.qid) ? " ✓" : ""}</span>`).join("");
   $("#c-gear .panel-body").innerHTML = !specs.length
     ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
     : `<table class="rows gear"><tbody>${rows.map((x) => {
@@ -1020,7 +1059,7 @@ async function renderChar(p) {
       const none = !x.ups.length && x.next ? `<span class="muted small">nothing better on the list until level ${x.next}</span>` : "";
       const more = x.ups.slice(3);
       return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
-        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${x.worn ? rankTag(x.rank, x.size) : ""}${enchantLine(c, spec, x)}</td>
+        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${x.worn ? rankTag(x.rank, x.size) : ""}${enchantLine(c, spec, x)}${setNote(x.worn?.[0])}</td>
         <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : none || `<ul class="ups">${x.ups.slice(0, 3).map(upLi).join("")}</ul>${more.length ? `<details class="more-ups"><summary>${more.length} more</summary><ul class="ups">${more.map(upLi).join("")}</ul></details>` : ""}`}</td></tr>`;
     }).join("")}</tbody></table>`;
 

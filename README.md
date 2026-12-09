@@ -75,6 +75,9 @@ when a quest of it is in your log) and **Quest log**.
 OneForAll updates. `python tools\questrewards.py` rebuilds `site/quests.json` (every quest that rewards an item on a BiS
 list, with its prerequisites and who gives it where) for the Overview's **Quest upgrades**: the quest rewards that beat
 what you wear, best BiS rank first, tagged when it's a dungeon or raid quest, with the first step of the chain still to do.
+Dungeon Set 1 → 2 (T0 → T0.5) quests are tagged too, with the set pieces they take (✓ worn); the Gear tab marks a worn
+set piece with the quest that upgrades it. Forever gave those Set 2 pieces new item ids and copied the quests (84xxx):
+the tool maps them by name, or by the reward container they come out of (QuestieDB) where Forever renamed the piece.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.

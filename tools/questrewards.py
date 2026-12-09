@@ -57,11 +57,52 @@ def main():
     zones = zone_names()
     want = bis_items()
 
-    items = {}
+    sys.path.insert(0, os.path.dirname(__file__))
+    import questie   # QuestieDB, for what each quest asks you to bring
+    questie.FIELDS["Quest"] = {"objectivesText": 8, "objectives": 10}
+    qdb = questie.DB()
+
+    # Forever copied some quests under new ids (84xxx: the Dungeon Set 2 chain) with the new items as rewards, and
+    # OneForAll's reward list only has the Classic ones: use Forever's copy of a quest (same name, side and classes)
+    copy = {}
+    for qid, v in raw.items():
+        f = v.split("|")
+        copy.setdefault((f[0], f[3], f[4]), []).append(qid)
+    def forever(qid):
+        f = raw[qid].split("|")
+        newer = [q for q in copy[(f[0], f[3], f[4])] if q > qid]
+        return max(newer) if newer else qid
+
+    items, by_name = {}, {}
     for line in items_txt.splitlines():
         iid, req, qids, name = line.split(",", 3)
+        it = {"name": name, "req": int(req), "quests": [forever(int(q)) if int(q) in raw else int(q) for q in qids.split("/")]}
+        by_name[name] = it
         if int(iid) in want:
-            items[int(iid)] = {"name": name, "req": int(req), "quests": [int(q) for q in qids.split("/")]}
+            items[int(iid)] = it
+    # Forever's new copies of items (Darkmantle Spaulders 226826 for Classic's 22008): the quest of the same name
+    # and the ones Forever renamed (Darkmantle Grips): the quest of a piece that comes out of the same reward container
+    box, left = {}, []
+    for iid in want - set(items):
+        r = qdb.get("Item", iid, "name", "itemDrops") or {}
+        if r.get("name") in by_name:
+            items[iid] = by_name[r["name"]]
+        else:
+            left.append((iid, r))
+        for c in r.get("itemDrops") or []:
+            if iid in items:
+                box.setdefault(c, items[iid])
+    for iid, r in left:
+        hit = next((box[c] for c in r.get("itemDrops") or [] if c in box), None)
+        if hit:
+            items[iid] = {**hit, "name": r.get("name") or hit["name"]}
+
+    # where a giver stands, for quests whose own row has no spot: the same giver's other quests
+    spot = {}
+    for v in raw.values():
+        f = v.split("|")
+        if len(f) > 10 and f[8]:
+            spot.setdefault((f[7], f[3]), (f[8], f[9], f[10]))
 
     def pre(s):
         return [int(x) for x in s.split("/") if x]
@@ -73,6 +114,17 @@ def main():
         givers = [(f[3], f[7], f[8], f[9], f[10])]
         if len(f) > 16 and f[11]:   # a quest of both sides, with a giver per faction
             givers.append((f[11], f[12], f[13], f[14], f[15]))
+        givers = [(s, g, *spot.get((g, s), ("", "", ""))) if g and not m else (s, g, m, x, y) for s, g, m, x, y in givers]
+        # what you hand in: the items it asks for (the Dungeon Set 1 pieces for a Set 2 upgrade) and its text
+        r = qdb.get("Quest", qid) or {}
+        obj = r.get("objectives") or {}
+        obj = obj.get(3) if isinstance(obj, dict) else (obj[2] if len(obj) > 2 else None)   # [3] = item objectives
+        need = [o[0] for o in obj or [] if isinstance(o, list) and o]
+        if need:
+            q["need"] = [[i, (qdb.get("Item", i, "name") or {}).get("name", f"item {i}")] for i in need]
+        text = " ".join(t.decode("utf-8", "replace") if isinstance(t, bytes) else t for t in r.get("objectivesText") or [] if t)
+        if text:
+            q["text"] = re.sub(r"\s+", " ", text)
         q["givers"] = [{"side": s, "name": g, **({"zone": zones.get(int(m), ""), "map": int(m), "x": float(x), "y": float(y)} if m else {})}
                        for s, g, m, x, y in givers if g]
         if qid in later:
