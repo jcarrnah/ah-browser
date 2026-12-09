@@ -72,7 +72,9 @@ The page has four tabs: **Overview** (biggest upgrades: the largest jumps up a s
 get most easily first; the top of the farm plan; enchants still to do), **Gear** (every slot), **Dungeons** (opened
 when a quest of it is in your log) and **Quest log**.
 `luajit tools\dungeons.lua` rebuilds `site/dungeons.json` and `site/enchants.json` from OneForAll's data files after
-OneForAll updates.
+OneForAll updates. `python tools\questrewards.py` rebuilds `site/quests.json` (every quest that rewards an item on a BiS
+list, with its prerequisites and who gives it where) for the Overview's **Quest upgrades**: the quest rewards that beat
+what you wear, best BiS rank first, tagged when it's a dungeon or raid quest, with the first step of the chain still to do.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.
