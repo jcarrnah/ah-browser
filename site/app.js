@@ -593,6 +593,8 @@ async function loadChars() {
       for (const q of d.quests || []) for (const l of q.rewardItems || []) add(l[0], { d: d.name, quest: q.name, faction: q.faction, lv: q.level || lo });
       for (const l of d.trash || []) add(l[0], { d: d.name, trash: true, lv: lo });
     }
+    // where the other BiS items come from: crafted, PvP, reputation, Reals, vendor, mob, chest, world drop
+    state.sources = await getJSON("sources.json").catch(() => ({}));
     // quests outside dungeons that reward a BiS item (quests.json, from OneForAll's quest rewards)
     state.quests = await getJSON("quests.json").catch(() => ({ items: {}, quests: {} }));
     state.qDungeon = new Map();
@@ -653,6 +655,73 @@ function guessSpec(c) {
   return best;
 }
 
+// how you get an item, the most reasonable way first: { k, ...details }. k = dungeon | quest (itemSrc), then
+// sources.json's craft | pvp | rep | reals | vendor | mob | chest | world, else unknown
+function srcOf(id, c) {
+  const its = (state.itemSrc.get(id) || []).filter((s) => mine(s.faction, c));
+  if (its.some((s) => s.boss || s.trash)) return { k: "dungeon" };
+  if (its.some((s) => s.quest)) return { k: "quest" };
+  const s = state.sources?.[id] || { k: "unknown" };
+  // a battleground faction's item: the label of your side's faction
+  return s.k === "pvp" && typeof s.how === "object" ? { ...s, how: s.how[c.faction?.[0]] || s.how.any || Object.values(s.how)[0] } : s;
+}
+const SRC_LABEL = { craft: "Crafted", pvp: "PvP", rep: "Reputation", reals: "Undermine Reals", vendor: "Vendor", mob: "Mob drop",
+  chest: "Container", world: "World drop", unknown: "Source unknown" };
+
+// the materials of a crafted item at today's lowest AH prices: { cost (copper), missing: [names not on the AH] }
+function matsCost(x) {
+  let cost = 0;
+  const missing = [];
+  for (const [id, n, name] of x.mats || []) {
+    const p = state.byKey.get(String(id))?.min;
+    if (p == null) missing.push(name); else cost += p * n;
+  }
+  return { cost, missing };
+}
+
+// the upgrade filters: PvP, world drops, and items you could only buy above the price cap (crafted: the materials)
+function hiddenUp(id, c) {
+  const s = srcOf(id, c);
+  if (s.k === "pvp" && $("#c-nopvp").checked) return true;
+  if (s.k === "world" && $("#c-noworld").checked) return true;
+  const cap = +$("#c-maxg").value;
+  if (!cap) return false;
+  if (s.k === "craft") { const m = matsCost(s); return m.cost > cap * 10000; }
+  if (["world", "unknown", "chest"].includes(s.k) || (s.k === "mob" && s.boe)) {
+    const p = state.byKey.get(String(id))?.min;
+    return p != null && p > cap * 10000;
+  }
+  return false;
+}
+
+// a short label for where an item comes from (dungeon and quest items have their own text already)
+function srcTag(id, c) {
+  const s = srcOf(id, c);
+  if (s.k === "dungeon" || s.k === "quest") return "";
+  const cls = s.k === "pvp" || s.k === "world" ? "tag warn" : "tag";
+  const title = s.k === "pvp" ? s.how : s.k === "rep" ? `${s.faction} ${s.standing}${s.vendor ? ` · ${s.vendor}${s.zone ? `, ${s.zone}` : ""}` : ""}`
+    : s.k === "reals" ? `${s.price} Tarnished Undermine Reals at Pix Xizzix, Booty Bay` : s.k === "mob" ? `${s.npc}${s.rank ? ` (${s.rank})` : ""}`
+    : s.k === "vendor" ? s.npc : s.k === "craft" ? `${s.prof} ${s.skill ?? ""}` : "";
+  return `<span class="${cls}" title="${esc(title)}">${SRC_LABEL[s.k]}</span>`;
+}
+
+// the line under a crafted / PvP / rep / Reals / mob item: what it takes
+function srcLine(id, c) {
+  const s = srcOf(id, c);
+  if (s.k === "craft") {
+    const m = matsCost(s);
+    return `<details class="mats"><summary>${esc(s.prof)} ${s.skill ?? ""} · materials ${m.cost ? `~${money(m.cost)}` : "?"}${m.missing.length ? ` + ${m.missing.length} not on the AH` : ""}</summary>
+      <ul>${s.mats.map(([mid, n, name]) => { const p = state.byKey.get(String(mid))?.min; return `<li>${n} × ${itemA(mid, name)} <span class="muted">${p != null ? money(p * n) : "not on the AH"}</span></li>`; }).join("")}</ul>
+      ${s.pattern ? `<p class="small muted">${esc(s.pattern)}${s.patternFrom ? `: ${esc(s.patternFrom)}` : ""} · the rarer the pattern, the fewer crafters</p>` : ""}</details>`;
+  }
+  if (s.k === "pvp") return `<span class="src">${esc(s.how)}</span>`;
+  if (s.k === "rep") return `<span class="src">${esc(s.faction)} ${esc(s.standing)}${s.vendor ? ` · ${esc(s.vendor)}${s.zone ? `, ${esc(s.zone)}` : ""}` : ""}</span>`;
+  if (s.k === "reals") return `<span class="src">${s.price} Tarnished Undermine Reals · Pix Xizzix, Booty Bay</span>`;
+  if (s.k === "mob") return `<span class="src">${whA("npc", s.id, s.npc)}${s.rank ? ` (${esc(s.rank)})` : ""}</span>`;
+  if (s.k === "vendor") return `<span class="src">sold by ${esc(s.npc)}</span>`;
+  return "";
+}
+
 // per slot: { slot, inv, worn, rank, ups: [ids ranked above what you wear] }; plus every upgrade id in one set
 function upgrades(c, spec, high) {
   const all = new Set();
@@ -662,7 +731,7 @@ function upgrades(c, spec, high) {
     const other = PAIR[slot] ? c.gear[PAIR[slot]]?.[0] : null;
     const rank = worn ? list.indexOf(worn[0]) : -1;
     const better = list.slice(0, rank < 0 ? list.length : rank).filter((id) => id !== other);
-    const ups = high ? better : better.filter((id) => itemReq(id) <= (c.level || 60) + SOON);
+    const ups = (high ? better : better.filter((id) => itemReq(id) <= (c.level || 60) + SOON)).filter((id) => !hiddenUp(id, c));
     const later = better.filter((id) => !ups.includes(id)).map(itemReq).filter(Boolean);
     ups.forEach((id) => all.add(id));
     return { slot, inv, worn, rank, size: list.length, ups, next: later.length ? Math.min(...later) : null };
@@ -941,7 +1010,18 @@ function giverText(q, c) {
   return `${esc(g.name)}${g.zone ? ` · ${esc(g.zone)}${g.x != null ? ` <span class="muted">${g.x.toFixed(1)}, ${g.y.toFixed(1)}</span>` : ""}` : ""}`;
 }
 
+const FILT = { "#c-nopvp": "ahb.nopvp", "#c-noworld": "ahb.noworld", "#c-maxg": "ahb.maxg" };
+let filtersRestored = false;
+function restoreFilters() {
+  if (filtersRestored) return;
+  filtersRestored = true;
+  for (const [id, key] of Object.entries(FILT)) {
+    try { const v = localStorage.getItem(key); if (v != null) { if ($(id).type === "checkbox") $(id).checked = v === "1"; else $(id).value = v; } } catch (_) { /* storage is optional */ }
+  }
+}
+
 async function renderChar(p) {
+  restoreFilters();
   const data = await loadChars();
   const chars = data.chars || [];
   if (!chars.length) {
@@ -998,8 +1078,8 @@ async function renderChar(p) {
     : best.length ? `<table class="rows up-list"><tbody>${best.slice(0, 12).map((x) => {
       const src = (state.itemSrc.get(x.id) || []).find((s) => mine(s.faction, c));
       const req = itemReq(x.id);
-      return `<tr><td class="name">${itemA(x.id)}${req > lvl ? `<span class="rank off">level ${req}</span>` : ""}
-          <span class="sub">${SLOT_LABEL[x.slot]} · ${x.from} → ${x.rank === 0 ? "<b class=\"bisw\">BiS</b>" : `#${x.rank + 1}`}${src?.d ? ` · <a href="${planHref(src.d)}">${esc(whereFrom(x.id, c).find((w) => !w.startsWith("AH")) || src.d)}</a>` : src?.qid ? ` · quest ${whA("quest", src.qid, src.quest)}${src.zone ? ` (${esc(src.zone)})` : ""}` : ""}${state.byKey.get(String(x.id))?.min != null ? ` · AH ${money(state.byKey.get(String(x.id)).min)}` : ""}</span></td>
+      return `<tr><td class="name">${itemA(x.id)}${req > lvl ? `<span class="rank off">level ${req}</span>` : ""}${srcTag(x.id, c)}
+          <span class="sub">${SLOT_LABEL[x.slot]} · ${x.from} → ${x.rank === 0 ? "<b class=\"bisw\">BiS</b>" : `#${x.rank + 1}`}${src?.d ? ` · <a href="${planHref(src.d)}">${esc(whereFrom(x.id, c).find((w) => !w.startsWith("AH")) || src.d)}</a>` : src?.qid ? ` · quest ${whA("quest", src.qid, src.quest)}${src.zone ? ` (${esc(src.zone)})` : ""}` : ""}${state.byKey.get(String(x.id))?.min != null ? ` · AH ${money(state.byKey.get(String(x.id)).min)}` : ""}</span>${srcLine(x.id, c)}</td>
         <td class="gain-col"><span class="gain" title="${Math.round(x.gain * 100)}% of the way up the list"><i style="width:${Math.max(4, Math.round(x.gain * 100))}%"></i></span></td></tr>`;
     }).join("")}</tbody></table>${best.length > 12 ? `<p class="empty-note">${best.length - 12} smaller upgrades on the <a href="#${new URLSearchParams({ v: "char", c: c.guid, t: "gear" })}">Gear</a> tab.</p>` : ""}`
       : '<p class="empty-note">Nothing on the list beats what you wear (for your level).</p>';
@@ -1055,7 +1135,7 @@ async function renderChar(p) {
   $("#c-gear .panel-body").innerHTML = !specs.length
     ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
     : `<table class="rows gear"><tbody>${rows.map((x) => {
-      const upLi = (id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}${itemReq(id) > lvl ? `<span class="rank off">level ${itemReq(id)}</span>` : ""}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span></li>`;
+      const upLi = (id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}${itemReq(id) > lvl ? `<span class="rank off">level ${itemReq(id)}</span>` : ""}${srcTag(id, c)}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span>${srcLine(id, c)}</li>`;
       const none = !x.ups.length && x.next ? `<span class="muted small">nothing better on the list until level ${x.next}</span>` : "";
       const more = x.ups.slice(3);
       return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
@@ -1570,7 +1650,11 @@ async function start() {
     p.set("t", charTab(a.dataset.t));
     history.replaceState(null, "", "#" + p);
   });
-  for (const id of ["#c-alld", "#c-high"]) $(id).addEventListener("change", () => renderChar(new URLSearchParams(location.hash.slice(1))));
+  // the upgrade filters are remembered in this browser (restored in restoreFilters, before the first render)
+  for (const [id, key] of Object.entries(FILT)) {
+    $(id).addEventListener("change", () => { try { localStorage.setItem(key, $(id).type === "checkbox" ? ($(id).checked ? "1" : "0") : $(id).value); } catch (_) { /* storage is optional */ } });
+  }
+  for (const id of ["#c-alld", "#c-high", ...Object.keys(FILT)]) $(id).addEventListener("change", () => renderChar(new URLSearchParams(location.hash.slice(1))));
   loadChars().then((d) => { $('.tabs a[data-v="char"]').hidden = !(d.chars || []).length; });
 
   // farm map: one material or all, highlight a mob's circles from its row, back

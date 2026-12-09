@@ -367,3 +367,8 @@ td.slot { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; width: 72
 }
 #plan .gear td.name { width: 28%; }
 .q-ups .ok { color: var(--good); }
+.tag.warn { border-color: #6a3a2a; color: #d99a7a; }
+details.mats { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+details.mats summary { cursor: pointer; }
+details.mats ul { list-style: none; padding: 0 0 0 12px; margin: 2px 0; }
+details.mats p { margin: 2px 0 2px 12px; }

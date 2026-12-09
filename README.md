@@ -78,6 +78,10 @@ what you wear, best BiS rank first, tagged when it's a dungeon or raid quest, wi
 Dungeon Set 1 → 2 (T0 → T0.5) quests are tagged too, with the set pieces they take (✓ worn); the Gear tab marks a worn
 set piece with the quest that upgrades it. Forever gave those Set 2 pieces new item ids and copied the quests (84xxx):
 the tool maps them by name, or by the reward container they come out of (QuestieDB) where Forever renamed the piece.
+`python tools\sources.py` rebuilds `site/sources.json`: where every other BiS item comes from (crafted, with its reagents
+and pattern; PvP; reputation; Undermine Reals; vendor; mob; container; world drop). Upgrades carry that label, crafted
+ones the materials at today's AH prices, and the Character page can hide PvP, world drops, and anything you could only
+buy above a gold cap (crafted items: their materials). The filters are remembered in the browser.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.
