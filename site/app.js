@@ -4,7 +4,7 @@
 // and one item. The address bar holds the view, so every page can be bookmarked.
 "use strict";
 
-const WOWHEAD = "classic";   // Wowhead site for icons and tooltips ("classic" = Classic Era)
+const WOWHEAD = "forever";   // Wowhead site for links, icons and tooltips: Forever has its own new items (Classic lacks them)
 const PAGE = 100;
 const DEAL = 0.8;            // "Below usual" = lowest price at or under 80% of the usual market price
 const CUT = 0.95;            // what a sale pays after the auction house's 5%
