@@ -4,8 +4,10 @@
 --
 -- CVar names are this client's (WTF\Config.wtf, KelaGraphics' Forever list); /gfx dump saves every CVar with its
 -- default to LetsGetRichDB.gfx.dump to check ranges. A CVar this client doesn't have is skipped.
--- The white-out suspect: bloomEnable, a hidden Forever switch (client default 0, not in the WoW menu) that
--- KelaGraphics turned on; its own notes link it to "brighter and brighter until white". Then sunShafts and SSAO.
+-- The white-out: every logged renderer reset (Everlook, Felwood x2) had sunShafts on, from our own Max (2) and
+-- Balanced (1) presets, with bloom off; HDR, RenderFormat and Fair lighting were ruled out. KelaGraphics found the
+-- same: its profiles turned on Forever's hidden sun shafts (client default 0, not in the WoW menu) and that was its
+-- "brighter until white". So every preset keeps sunShafts and bloomEnable at 0; the toggle is still there to test.
 local _, ns = ...
 local G = {}
 ns.Graphics = G
@@ -27,8 +29,8 @@ G.presets = {
     { "weatherDensity", 3 }, { "waterDetail", 3 }, { "refraction", 2 },
     -- native resolution: 1.5x at 4K is 2.25x the pixels and two clients can't keep up; the slider is per character
     { "RenderScale", 1 }, { "ResampleAlwaysSharpen", 1 },
-    -- the white-out suspects
-    { "bloomEnable", 0 }, { "sunShafts", 2 },
+    -- hidden Forever switches, off: sun shafts are the white-out (see the top)
+    { "bloomEnable", 0 }, { "sunShafts", 0 },
   } },
   balanced = { label = "Balanced", list = {
     { "graphicsViewDistance", 8 }, { "graphicsEnvironmentDetail", 8 }, { "graphicsGroundClutter", 7 },
@@ -37,7 +39,7 @@ G.presets = {
     { "graphicsSpellDensity", 2 }, { "graphicsProjectedTextures", 1 }, { "graphicsTextureResolution", 2 },
     { "textureFilteringMode", 4 }, { "farclip", 10000 }, { "horizonStart", 3200 },
     { "groundEffectDensity", 128 }, { "groundEffectDist", 300 },
-    { "RenderScale", 1 }, { "bloomEnable", 0 }, { "sunShafts", 1 },
+    { "RenderScale", 1 }, { "bloomEnable", 0 }, { "sunShafts", 0 },
   } },
   bg = { label = "Background Client", list = {
     { "graphicsViewDistance", 1 }, { "graphicsEnvironmentDetail", 1 }, { "graphicsGroundClutter", 1 },
@@ -54,7 +56,7 @@ G.order = { "none", "max", "balanced", "bg", "custom" }
 -- one-click bug tests: CVar, value when on, value when off
 G.toggles = {
   glow = { cvar = "bloomEnable", on = 1, off = 0, label = "Glow (bloom)" },
-  sunshafts = { cvar = "sunShafts", on = 2, off = 0, label = "Sun shafts" },
+  sunshafts = { cvar = "sunShafts", on = 2, off = 0, label = "Sun shafts (white-out risk)" },
   ssao = { cvar = "graphicsSSAO", on = 3, off = 0, label = "SSAO" },
   -- HDROutput was on (peak 1000 nits): "brighter until white" fits HDR tone mapping too
   hdr = { cvar = "HDROutput", on = 1, off = 0, label = "HDR" },
