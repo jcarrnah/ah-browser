@@ -68,6 +68,9 @@ Each slot also shows its enchant against OneForAll's BiS enchant. **Farm plan** 
 chance a clear drops an upgrade (OneForAll's drop chances; 10% assumed where it has none), weighted by how far each
 item moves you up the list; a dungeon's plan page lists its upgrades by boss with drop chances, its quests with how far
 along each prerequisite chain you are (Wowhead Forever links), and the keys it needs.
+The page has four tabs: **Overview** (biggest upgrades: the largest jumps up a slot's list, what you can wear and
+get most easily first; the top of the farm plan; enchants still to do), **Gear** (every slot), **Dungeons** (opened
+when a quest of it is in your log) and **Quest log**.
 `luajit tools\dungeons.lua` rebuilds `site/dungeons.json` and `site/enchants.json` from OneForAll's data files after
 OneForAll updates.
 

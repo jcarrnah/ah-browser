@@ -167,6 +167,19 @@ function rowsTable(rows, cols, empty) {
 
 const cellLabel = (label, html) => `<span class="sub">${label}</span>${html}`;
 
+// a long table shows its first n rows and a "Show all" button
+function clip(el, n) {
+  const trs = [...el.querySelectorAll("table.rows > tbody > tr")];
+  if (trs.length <= n + 2) return;
+  trs.slice(n).forEach((tr) => tr.classList.add("extra"));
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "show-all";
+  const label = () => { b.textContent = el.classList.contains("clip-open") ? "Show fewer" : `Show all ${trs.length}`; };
+  b.addEventListener("click", () => { el.classList.toggle("clip-open"); label(); });
+  label();
+  el.querySelector("table.rows").after(b);
+}
+
 function renderHome() {
   const rows = state.rows;
   const d = state.data;
@@ -397,6 +410,7 @@ function renderDmf() {
     <p class="empty-note">Each turn-in gives 100 Faire reputation, and its quest disappears for good at the cutoff (players
     report a turn-in that would take you past it is refused, and the 5-ticket intro quest gives 50), so the cheap
     low tiers run out first. Turn-ins need no profession.</p>`;
+  clip($("#h-dmf .panel-body"), 8);
 }
 
 // ---------------------------------------------------------------- farm
@@ -569,7 +583,7 @@ async function loadChars() {
     const add = (id, s) => { if (!src.has(id)) src.set(id, []); src.get(id).push(s); };
     for (const d of state.dungeons) {
       const lo = +((d.level || "").match(/\d+/) || [0])[0] || null;
-      for (const b of d.bosses || []) for (const l of b.loot || []) add(l[0], { d: d.name, boss: b.name, lv: lo });
+      for (const b of d.bosses || []) for (const l of b.loot || []) add(l[0], { d: d.name, boss: b.name, lv: lo, chance: l[4] === false ? null : l[4] });
       for (const q of d.quests || []) for (const l of q.rewardItems || []) add(l[0], { d: d.name, quest: q.name, faction: q.faction, lv: q.level || lo });
       for (const l of d.trash || []) add(l[0], { d: d.name, trash: true, lv: lo });
     }
@@ -645,7 +659,7 @@ function whereFrom(id, c) {
   const r = state.byKey.get(String(id));
   if (r && r.min != null) out.push(`AH ${moneyText(r.min)}`);
   for (const s of (state.itemSrc.get(id) || []).filter((s) => !s.faction || s.faction === c.faction).slice(0, 2)) {
-    out.push(s.boss ? `${s.d}: ${s.boss}` : s.quest ? `quest “${s.quest}” (${s.d})` : `${s.d} trash`);
+    out.push(s.boss ? `${s.d}: ${s.boss}${s.chance != null ? ` ${s.chance}%` : ""}` : s.quest ? `quest “${s.quest}” (${s.d})` : `${s.d} trash`);
   }
   return out;
 }
@@ -723,7 +737,8 @@ function chainOf(q, c) {
   if (!q.chain?.length) return null;
   const finished = new Set(c.completed || []);
   const inLog = new Set((c.quests || []).map((x) => x.id));
-  const steps = q.chain.map((st) => ({ ...st, done: finished.has(st.id), log: inLog.has(st.id) }));
+  const steps = q.chain.filter((st) => st.id !== q.id).map((st) => ({ ...st, done: finished.has(st.id), log: inLog.has(st.id) }));
+  if (!steps.length) return null;
   const req = steps.filter((st) => !st.optional);
   return { steps, done: req.filter((st) => st.done).length, total: req.length, next: req.find((st) => !st.done) || null };
 }
@@ -803,20 +818,56 @@ async function renderPlan(p) {
   refreshWowhead();
 }
 
+// the Character page's tabs: overview, gear, dungeons, quest log (#...&t=, remembered in this browser)
+const CTABS = ["over", "gear", "dng", "log"];
+function charTab(t) {
+  if (!CTABS.includes(t)) {
+    try { t = localStorage.getItem("ahb.ctab"); } catch (_) { /* storage is optional */ }
+    if (!CTABS.includes(t)) t = "over";
+  }
+  try { localStorage.setItem("ahb.ctab", t); } catch (_) { /* storage is optional */ }
+  $$("#char .ctab").forEach((el) => { el.hidden = el.dataset.t !== t; });
+  $$("#c-tabs a").forEach((a) => { a.classList.toggle("on", a.dataset.t === t); a.href = "#" + new URLSearchParams({ v: "char", c: $("#c-pick").value, t }); });
+  return t;
+}
+
+const rankTag = (rank, size) => rank === 0 ? '<span class="rank bis">BiS</span>' : rank > 0 ? `<span class="rank">#${rank + 1} of ${size}</span>` : '<span class="rank off">not on the list</span>';
+
+// every upgrade, biggest jump up its slot's list first: [{ id, gain, slot, rank, size, from }]
+function biggestUpgrades(c, spec, high, all) {
+  const out = [];
+  for (const id of all) {
+    const g = itemGain(c, spec, id, high);
+    if (!g) continue;
+    const inv = GEAR_SLOTS.find(([, s]) => s === g.slot)[0];
+    const worn = c.gear[inv];
+    const at = worn ? bisList(c, spec, g.slot).indexOf(worn[0]) : -1;
+    // how easy it is to get: on the AH, or the best drop chance / a quest reward of your faction
+    const srcs = (state.itemSrc.get(id) || []).filter((s) => !s.faction || s.faction === c.faction);
+    const easy = (state.byKey.get(String(id))?.min != null ? 100 : 0) + Math.max(0, ...srcs.map((s) => s.quest ? 50 : s.chance ?? ASSUMED));
+    out.push({ id, ...g, easy, ready: itemReq(id) <= (c.level || 60), from: !worn ? "empty" : at >= 0 ? `#${at + 1}` : "off the list" });
+  }
+  // biggest jump first (in steps of 5% of the list), then what you can wear now, then the easiest to get
+  return out.sort((a, b) => Math.round(b.gain * 20) - Math.round(a.gain * 20) || b.ready - a.ready || b.easy - a.easy || a.rank - b.rank);
+}
+
 async function renderChar(p) {
   const data = await loadChars();
   const chars = data.chars || [];
   if (!chars.length) {
+    $("#c-sum").innerHTML = "";
+    $("#c-tabs").hidden = true;
+    $$("#char .ctab").forEach((el) => { el.hidden = el.dataset.t !== "gear"; });
     $("#c-gear .panel-body").innerHTML = '<p class="empty-note">No characters yet: /reload in game with LetsGetRich, then let the sync publish (or run tools\\ahsnap.py deploy).</p>';
-    $("#c-dungeons").hidden = $("#c-log").hidden = true;
     return;
   }
-  $("#c-dungeons").hidden = $("#c-log").hidden = false;
+  $("#c-tabs").hidden = false;
   let saved = null;
   try { saved = localStorage.getItem("ahb.char"); } catch (_) { /* storage is optional */ }
   const c = chars.find((x) => x.guid === p.get("c")) || chars.find((x) => x.guid === saved) || chars[0];
   try { localStorage.setItem("ahb.char", c.guid); } catch (_) { /* storage is optional */ }
   $("#c-pick").innerHTML = chars.map((x) => `<option value="${esc(x.guid)}"${x === c ? " selected" : ""}>${esc(x.name)} · ${x.level} ${esc(x.class?.toLowerCase() || "")}</option>`).join("");
+  charTab(p.get("t"));
 
   const specs = Object.keys(data.bis?.[c.class] || {});
   let spec = null;
@@ -826,39 +877,73 @@ async function renderChar(p) {
   $("#c-spec").hidden = !specs.length;
   $("#c-meta").innerHTML = [c.zone, c.money != null ? money(c.money) : "", c.t ? `saved ${ago(c.t)}` : ""].filter(Boolean).join(" · ");
 
-  // gear
   const high = $("#c-high").checked;
   const { rows, all } = upgrades(c, spec, high);
-  $("#c-gear .panel-body").innerHTML = !specs.length
-    ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
-    : `<table class="rows gear"><tbody>${rows.map((x) => {
-      const rank = !x.worn ? "" : x.rank === 0 ? '<span class="rank bis">BiS</span>'
-        : x.rank > 0 ? `<span class="rank">#${x.rank + 1} of ${x.size}</span>` : '<span class="rank off">not on the list</span>';
-      const ups = x.ups.slice(0, 5).map((id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}${itemReq(id) > (c.level || 60) ? `<span class="rank off">level ${itemReq(id)}</span>` : ""}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span></li>`).join("");
-      const none = !x.ups.length && x.next ? `<span class="muted small">nothing better on the list until level ${x.next}</span>` : "";
-      return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
-        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${rank}${enchantLine(c, spec, x)}</td>
-        <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : none || `<ul class="ups">${ups}${x.ups.length > 5 ? `<li class="muted small">+ ${x.ups.length - 5} more</li>` : ""}</ul>`}</td></tr>`;
-    }).join("")}</tbody></table>`;
-
-  // farm plan: the best dungeons for upgrades, details on the plan page
-  const plan = specs.length ? farmPlan(c, spec, high) : [];
   const planHref = (d) => "#" + new URLSearchParams({ v: "plan", c: c.guid, ...(d ? { d } : {}) });
+  const done = new Set(c.completed || []);
+  const inLog = new Map((c.quests || []).map((q) => [q.id, q]));
+  const lvl = c.level || 1;
+
+  // enchants: slots with a BiS enchant, and the ones that don't have it yet
+  const enchRows = rows.filter((x) => x.worn && state.enchants.bis?.[c.class]?.[spec]?.[x.slot]);
+  const enchTodo = enchRows.filter((x) => (x.worn[3] || 0) !== state.enchants.bis[c.class][spec][x.slot]);
+
+  // summary strip
+  const stat = (label, html, small) => `<div class="stat"><b>${label}</b><span>${html}</span>${small ? `<small>${small}</small>` : ""}</div>`;
+  const nBis = rows.filter((x) => x.rank === 0).length;
+  const dq = state.dungeons.flatMap((d) => (d.quests || []).filter((q) => !q.faction || q.faction === c.faction));
+  const plan = specs.length ? farmPlan(c, spec, high) : [];
+  $("#c-sum").innerHTML = specs.length ? [
+    stat("Best in slot", `${nBis} of ${rows.length}`, `${spec} · OneForAll pre-raid list`),
+    stat("Upgrades", all.size.toLocaleString(), high ? "any level" : `wearable by level ${lvl + SOON}`),
+    stat("BiS enchants", `${enchRows.length - enchTodo.length} of ${enchRows.length}`, enchTodo.length ? `${enchTodo.length} to do` : "all done"),
+    stat("Best dungeon", plan[0] ? `<a href="${planHref(plan[0].d.name)}">${esc(plan[0].d.name)}</a>` : "—", plan[0] ? `${Math.round(plan[0].any * 100)}% upgrade per run` : ""),
+    stat("Dungeon quests", `${dq.filter((q) => done.has(q.id)).length} of ${dq.length}`, "done, your faction"),
+  ].join("") : "";
+
+  // overview: biggest upgrades
+  const best = specs.length ? biggestUpgrades(c, spec, high, all) : [];
+  $("#c-best .panel-body").innerHTML = !specs.length
+    ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
+    : best.length ? `<table class="rows up-list"><tbody>${best.slice(0, 12).map((x) => {
+      const src = (state.itemSrc.get(x.id) || []).find((s) => !s.faction || s.faction === c.faction);
+      const req = itemReq(x.id);
+      return `<tr><td class="name">${itemA(x.id)}${req > lvl ? `<span class="rank off">level ${req}</span>` : ""}
+          <span class="sub">${SLOT_LABEL[x.slot]} · ${x.from} → ${x.rank === 0 ? "<b class=\"bisw\">BiS</b>" : `#${x.rank + 1}`}${src?.d ? ` · <a href="${planHref(src.d)}">${esc(whereFrom(x.id, c).find((w) => !w.startsWith("AH")) || src.d)}</a>` : ""}${state.byKey.get(String(x.id))?.min != null ? ` · AH ${money(state.byKey.get(String(x.id)).min)}` : ""}</span></td>
+        <td class="gain-col"><span class="gain" title="${Math.round(x.gain * 100)}% of the way up the list"><i style="width:${Math.max(4, Math.round(x.gain * 100))}%"></i></span></td></tr>`;
+    }).join("")}</tbody></table>${best.length > 12 ? `<p class="empty-note">${best.length - 12} smaller upgrades on the <a href="#${new URLSearchParams({ v: "char", c: c.guid, t: "gear" })}">Gear</a> tab.</p>` : ""}`
+      : '<p class="empty-note">Nothing on the list beats what you wear (for your level).</p>';
+  $("#c-best .more").href = "#" + new URLSearchParams({ v: "char", c: c.guid, t: "gear" });
+
+  // overview: farm plan, top 5
   $("#c-plan").hidden = !plan.length;
   $("#c-plan .more").href = planHref();
   $("#c-plan .panel-body").innerHTML = `<table class="rows"><tbody>${plan.slice(0, 5).map((x, i) => {
     const top = x.loot[0] || x.quests[0];
     return `<tr><td class="star-col"><span class="num-badge">${i + 1}</span></td>
-      <td class="name"><a href="${planHref(x.d.name)}">${esc(x.d.name)}</a><span class="sub">Level ${esc(x.d.level)} · ${x.loot.length} upgrade${x.loot.length === 1 ? "" : "s"} from bosses${x.bis ? ` (${x.bis} BiS)` : ""}${x.quests.length ? ` · ${x.quests.length} from quests` : ""}</span></td>
-      <td class="num">${cellLabel("Upgrade per run", `${Math.round(x.any * 100)}%`)}</td>
-      <td class="hide-s small">${top ? `${itemA(top.id, top.name, top.q ?? top.qual)} <span class="src">${esc(top.boss || "quest")}${top.chance != null ? ` ${top.chance}%` : ""}</span>` : ""}</td>
-      <td class="num"><a class="map" href="${planHref(x.d.name)}">Plan ›</a></td></tr>`;
+      <td class="name"><a href="${planHref(x.d.name)}">${esc(x.d.name)}</a><span class="sub">${x.loot.length} from bosses${x.bis ? ` (${x.bis} BiS)` : ""}${x.quests.length ? ` · ${x.quests.length} from quests` : ""}${top ? ` · best: ${esc(top.name)}` : ""}</span></td>
+      <td class="num"><b class="big">${Math.round(x.any * 100)}%</b></td></tr>`;
   }).join("")}</tbody></table>`;
 
-  // dungeons
-  const done = new Set(c.completed || []);
-  const inLog = new Map((c.quests || []).map((q) => [q.id, q]));
-  const lvl = c.level || 1;
+  // overview: enchants to do
+  $("#c-ench").hidden = !enchRows.length;
+  $("#c-ench .panel-body").innerHTML = enchTodo.length ? `<table class="rows"><tbody>${enchTodo.map((x) =>
+    `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td><td class="name">${enchantLine(c, spec, x)}</td></tr>`).join("")}</tbody></table>`
+    : '<p class="empty-note ok">✓ Every slot has its BiS enchant.</p>';
+
+  // gear tab
+  $("#c-gear .panel-body").innerHTML = !specs.length
+    ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
+    : `<table class="rows gear"><tbody>${rows.map((x) => {
+      const upLi = (id) => `<li>${itemA(id)} ${bisList(c, spec, x.slot)[0] === id ? '<span class="rank bis">BiS</span>' : ""}${itemReq(id) > lvl ? `<span class="rank off">level ${itemReq(id)}</span>` : ""}<span class="src">${esc(whereFrom(id, c).join(" · "))}</span></li>`;
+      const none = !x.ups.length && x.next ? `<span class="muted small">nothing better on the list until level ${x.next}</span>` : "";
+      const more = x.ups.slice(3);
+      return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
+        <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${x.worn ? rankTag(x.rank, x.size) : ""}${enchantLine(c, spec, x)}</td>
+        <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : none || `<ul class="ups">${x.ups.slice(0, 3).map(upLi).join("")}</ul>${more.length ? `<details class="more-ups"><summary>${more.length} more</summary><ul class="ups">${more.map(upLi).join("")}</ul></details>` : ""}`}</td></tr>`;
+    }).join("")}</tbody></table>`;
+
+  // dungeons tab: closed unless a quest of it is in your log
   const showAll = $("#c-alld").checked;
   const range = (d) => (d.level || "").match(/\d+/g)?.map(Number) || [0, 99];
   const ds = state.dungeons.filter((d) => { const [lo, hi = lo] = range(d); return showAll || (lo <= lvl + 2 && hi >= lvl - 6); });
@@ -866,14 +951,17 @@ async function renderChar(p) {
     const qs = (d.quests || []).filter((q) => !q.faction || q.faction === c.faction);
     const st = (q) => done.has(q.id) ? "done" : inLog.has(q.id) ? "log" : lvl >= (q.requires || 0) ? "can" : "later";
     const nDone = qs.filter((q) => done.has(q.id)).length;
+    const nLog = qs.filter((q) => st(q) === "log").length;
+    const nCan = qs.filter((q) => st(q) === "can").length;
     const loot = [...new Map((d.bosses || []).flatMap((b) => (b.loot || []).filter((l) => all.has(l[0])).map((l) => [l[0], b.name]))).entries()];
-    const open = qs.some((q) => st(q) === "log" || st(q) === "can") || loot.length;
-    return `<details class="dng"${open && !showAll ? " open" : ""}><summary><b>${esc(d.name)}</b><span class="pill">Level ${esc(d.level)} · ${esc(d.location || "")}</span>
-        <span class="pill">${qs.length ? `${nDone} of ${qs.length} quests done` : "no quests"}${loot.length ? ` · ${loot.length} upgrade${loot.length === 1 ? "" : "s"}` : ""}</span></summary>
+    return `<details class="dng"${nLog ? " open" : ""}><summary><b>${esc(d.name)}</b><span class="pill">${esc(d.level)}</span>
+        <span class="counts">${qs.length ? `<span title="quests done">✓ ${nDone}/${qs.length}</span>` : ""}${nLog ? `<span class="log" title="in your log">▶ ${nLog}</span>` : ""}${nCan ? `<span title="can take">○ ${nCan}</span>` : ""}${loot.length ? `<span class="upc" title="upgrades that drop here">↑ ${loot.length}</span>` : ""}</span>
+        <a class="map" href="${planHref(d.name)}">Plan ›</a></summary>
+      <p class="pill">${esc(d.location || "")}</p>
       ${qs.length ? `<ul class="qs">${qs.map((q) => {
         const s = st(q);
         const ups = (q.rewardItems || []).filter((l) => all.has(l[0]));
-        return `<li class="${s}"><span class="st">${{ done: "✓", log: "▶", can: "○", later: "·" }[s]}</span>${esc(q.name)} <span class="muted">(${q.level}${q.requires ? `, from ${q.requires}` : ""})</span>
+        return `<li class="${s}"><span class="st">${{ done: "✓", log: "▶", can: "○", later: "·" }[s]}</span>${whA("quest", q.id, q.name)} <span class="muted">(${q.level}${q.requires ? `, from ${q.requires}` : ""})</span>
           ${s === "later" ? '<span class="muted small">later</span>' : ""}${ups.length ? `<span class="up">↑ ${ups.map((l) => itemA(l[0], l[1], l[2])).join(", ")}</span>` : ""}
           ${(() => { const ch = s !== "done" && chainOf(q, c); return ch && ch.total ? ` <a class="pill" href="${planHref(d.name)}">chain ${ch.done} of ${ch.total}${ch.next ? ` · next: ${esc(ch.next.name)}` : " · ready"}</a>` : ""; })()}
           ${s !== "done" && q.pickup ? `<span class="sub">${esc(q.pickup)}</span>` : ""}</li>`;
@@ -886,7 +974,7 @@ async function renderChar(p) {
   const qDungeon = new Map();
   for (const d of state.dungeons) for (const q of d.quests || []) qDungeon.set(q.id, d.name);
   $("#c-log .panel-body").innerHTML = (c.quests || []).length ? `<ul class="qs dng-log">${c.quests.map((q) =>
-    `<li>${q.done ? "✓ " : ""}${esc(q.title)} <span class="muted">(${q.level ?? "?"})</span>${qDungeon.has(q.id) ? ` <span class="tag">${esc(qDungeon.get(q.id))}</span>` : ""}</li>`).join("")}</ul>`
+    `<li>${q.done ? "✓ " : ""}${q.id ? whA("quest", q.id, q.title) : esc(q.title)} <span class="muted">(${q.level ?? "?"})</span>${qDungeon.has(q.id) ? ` <span class="tag">${esc(qDungeon.get(q.id))}</span>` : ""}</li>`).join("")}</ul>`
     : '<p class="empty-note">The quest log is empty.</p>';
   refreshWowhead();
 }
@@ -1353,6 +1441,14 @@ async function start() {
   $("#c-spec").addEventListener("change", (e) => {
     try { localStorage.setItem("ahb.spec." + $("#c-pick").value, e.target.value); } catch (_) { /* storage is optional */ }
     renderChar(new URLSearchParams(location.hash.slice(1)));
+  });
+  $("#char").addEventListener("click", (ev) => {
+    const a = ev.target.closest("#c-tabs a[data-t], #c-best .more[data-t]");
+    if (!a) return;
+    ev.preventDefault();
+    const p = new URLSearchParams(location.hash.slice(1));
+    p.set("t", charTab(a.dataset.t));
+    history.replaceState(null, "", "#" + p);
   });
   for (const id of ["#c-alld", "#c-high"]) $(id).addEventListener("change", () => renderChar(new URLSearchParams(location.hash.slice(1))));
   loadChars().then((d) => { $('.tabs a[data-v="char"]').hidden = !(d.chars || []).length; });

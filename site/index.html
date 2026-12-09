@@ -48,6 +48,7 @@
       <div class="panel-body"></div>
     </div>
 
+    <div class="grid2">
     <div class="panel" id="h-kits">
       <div class="panel-head"><h2>Buffs</h2><span class="hint">Core kit: one of each, at the lowest buyout</span><a class="more" href="#v=buffs">Lists ›</a></div>
       <div class="panel-body kit-sum"></div>
@@ -56,6 +57,7 @@
     <div class="panel" id="h-watch">
       <div class="panel-head"><h2>Wanted</h2><span class="hint">Star ★ any item to pin it here</span></div>
       <div class="panel-body"></div>
+    </div>
     </div>
 
     <div class="grid2">
@@ -189,22 +191,50 @@
       <label class="check"><input id="c-high" type="checkbox"> Higher-level upgrades</label>
       <span id="c-meta" class="muted small"></span>
     </div>
-    <div class="panel" id="c-gear">
-      <div class="panel-head"><h2>Gear and upgrades</h2><span class="hint">Your gear against OneForAll's pre-raid BiS list for the spec (level 60 gear); upgrades = items ranked higher that you can wear within 3 levels, with where to get them</span></div>
-      <div class="panel-body"></div>
+    <div id="c-sum" class="summary"></div>
+    <nav class="subtabs" id="c-tabs" aria-label="Character sections">
+      <a data-t="over">Overview</a><a data-t="gear">Gear</a><a data-t="dng">Dungeons</a><a data-t="log">Quest log</a>
+    </nav>
+
+    <div class="ctab" data-t="over">
+      <div class="grid2">
+        <div class="panel" id="c-best">
+          <div class="panel-head"><h2>Biggest upgrades</h2><span class="hint" title="Biggest jump up OneForAll's BiS list over what you wear now; an empty slot or an item off the list counts from the bottom">Biggest jump up the BiS list for the slot</span><a class="more" data-t="gear">All slots ›</a></div>
+          <div class="panel-body"></div>
+        </div>
+        <div>
+          <div class="panel" id="c-plan" hidden>
+            <div class="panel-head"><h2>Farm plan</h2><span class="hint">Most likely to drop an upgrade per run</span><a class="more" href="#v=plan">All dungeons ›</a></div>
+            <div class="panel-body"></div>
+          </div>
+          <div class="panel" id="c-ench">
+            <div class="panel-head"><h2>Enchants to do</h2><span class="hint">The BiS enchant per slot</span></div>
+            <div class="panel-body"></div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="panel" id="c-plan" hidden>
-      <div class="panel-head"><h2>Farm plan</h2><span class="hint">Where a run is most likely to drop an upgrade for this spec</span><a class="more" href="#v=plan">All dungeons ›</a></div>
-      <div class="panel-body"></div>
+
+    <div class="ctab" data-t="gear">
+      <div class="panel" id="c-gear">
+        <div class="panel-head"><h2>Gear</h2><span class="hint">Against OneForAll's pre-raid BiS list for the spec · upgrades you can wear within 3 levels, with where to get them</span></div>
+        <div class="panel-body"></div>
+      </div>
     </div>
-    <div class="panel" id="c-dungeons">
-      <div class="panel-head"><h2>Dungeons</h2><span class="hint">Quests: ✓ done · ▶ in your log · ○ can take · later = level too low</span>
-        <label class="check" style="margin-left:auto"><input id="c-alld" type="checkbox"> All levels</label></div>
-      <div class="panel-body"></div>
+
+    <div class="ctab" data-t="dng">
+      <div class="panel" id="c-dungeons">
+        <div class="panel-head"><h2>Dungeons</h2><span class="hint">✓ done · ▶ in your log · ○ can take · later = level too low</span>
+          <label class="check" style="margin-left:auto"><input id="c-alld" type="checkbox"> All levels</label></div>
+        <div class="panel-body"></div>
+      </div>
     </div>
-    <div class="panel" id="c-log">
-      <div class="panel-head"><h2>Quest log</h2></div>
-      <div class="panel-body"></div>
+
+    <div class="ctab" data-t="log">
+      <div class="panel" id="c-log">
+        <div class="panel-head"><h2>Quest log</h2></div>
+        <div class="panel-body"></div>
+      </div>
     </div>
   </section>
 
