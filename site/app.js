@@ -180,6 +180,38 @@ function clip(el, n) {
   el.querySelector("table.rows").after(b);
 }
 
+// ---------------------------------------------------------------- disenchanting (disenchant.json, tools/disenchant.lua)
+
+const NO_DE = new Set(["INVTYPE_BODY", "INVTYPE_TABARD", "INVTYPE_BAG", "INVTYPE_QUIVER", "INVTYPE_AMMO", "INVTYPE_NON_EQUIP", "INVTYPE_NON_EQUIP_IGNORE", ""]);
+// Enchanting skill to disenchant an item: the Classic rule by item level (Forever may differ); epics need 225 or more
+function deSkill(ilvl, q) {
+  const s = ilvl <= 20 ? 1 : ilvl <= 60 ? 25 * Math.ceil((ilvl - 20) / 5) : 225;
+  return q >= 4 ? Math.max(225, s) : s;
+}
+// what disenchanting one item is worth: { v: copper after the AH cut on the materials, parts: [[id, chance, avg]] }, or
+// null when it can't be disenchanted or its main material has no price
+function deValue(r) {
+  const tiers = state.de?.[r.quality];
+  if (!tiers || !r.ilvl || !["Armor", "Weapon"].includes(r.type) || NO_DE.has(r.slot || "")) return null;
+  const t = tiers.find(([top]) => r.ilvl <= top);
+  if (!t) return null;
+  const parts = (r.type === "Weapon" && t[2]) || t[1];
+  let v = 0;
+  for (const [id, ch, lo, hi] of parts) {
+    const m = state.byKey.get(String(id));
+    const p = m?.market ?? m?.min;
+    if (p == null) { if (ch >= 0.5) return null; continue; }
+    v += ch * (lo + hi) / 2 * p;
+  }
+  return { v: v * CUT, parts: parts.map(([id, ch, lo, hi]) => [id, ch, (lo + hi) / 2]) };
+}
+// how many of an item are listed below a price (the scan's price breakdown, else just the lowest)
+function countUnder(r, price) {
+  const L = r.listings || [];
+  if (L.length && L[0].length === 2) return L.filter(([p]) => p < price).reduce((n, [, q]) => n + q, 0);
+  return r.min != null && r.min < price ? 1 : 0;
+}
+
 function renderHome() {
   const rows = state.rows;
   const d = state.data;
@@ -211,6 +243,24 @@ function renderHome() {
     [(r) => cellLabel("Usual", money(r.usual)), "num hide-s"],
     [(r) => cellLabel("Profit each", `<span class="pos">${money(r.flip)}</span>`)],
   ], "No flips worth 10s or more in this scan.");
+  // disenchant flips: gear listed under what its materials sell for (10s or more each)
+  const de = [];
+  for (const r of rows) {
+    if (r.min == null || r.quality < 2) continue;
+    const x = deValue(r);
+    if (!x || x.v - r.min < 1000) continue;
+    de.push(Object.assign(Object.create(r), { de: x, deProfit: Math.round(x.v - r.min), deCount: countUnder(r, x.v) }));
+  }
+  de.sort((a, b) => b.deProfit * Math.min(b.deCount, 5) - a.deProfit * Math.min(a.deCount, 5));
+  const partsText = (x) => x.parts.map(([id, ch, n]) => `${Math.round(ch * 100)}% ${n % 1 ? n.toFixed(1) : n}× ${state.byKey.get(String(id))?.name || "item " + id}`).join(", ");
+  $("#h-de .panel-body").innerHTML = rowsTable(de.slice(0, 25), [
+    [(r) => cellLabel("Buy at", money(r.min))],
+    [(r) => `<span title="${esc(partsText(r.de))}">${cellLabel("Disenchants to", money(r.de.v))}</span>`, "num hide-s"],
+    [(r) => cellLabel("Profit each", `<span class="pos">${money(r.deProfit)}</span>`)],
+    [(r) => cellLabel("Under value", `${r.deCount}`), "num hide-s"],
+    [(r) => cellLabel("Enchanting", `${deSkill(r.ilvl, r.quality)}`), "num"],
+  ], "No gear listed under its disenchant value right now.");
+  clip($("#h-de .panel-body"), 10);
   $("#h-vendor .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.vflip && r.vflip >= 50), "vflip"), [
     [(r) => cellLabel("Buy at", money(r.min))],
     [(r) => cellLabel("Vendor pays", money(r.vendor)), "num hide-s"],
@@ -612,7 +662,8 @@ async function loadChars() {
 function itemInfo(id) {
   const r = state.byKey.get(String(id));
   const n = state.chars?.names?.[id];
-  let name = r?.name || n?.[0], q = r?.quality ?? n?.[1];
+  const src = state.sources?.[id];
+  let name = r?.name || n?.[0] || src?.name, q = r?.quality ?? n?.[1] ?? src?.q;
   if (!name) for (const d of state.dungeons || []) {
     for (const b of d.bosses || []) for (const l of b.loot || []) if (l[0] === id) { name = l[1]; q = l[3]; }
     if (name) break;
@@ -630,15 +681,22 @@ function itemA(id, name, q) {
 // required level: the AH's, else QuestieDB's (BiS names list), else a guess from where it comes from (a quest's level,
 // a dungeon's lowest level), else 60: the lists are pre-raid gear
 function itemReq(id) {
-  const known = state.byKey.get(String(id))?.req || state.chars?.names?.[id]?.[2];
+  const mirror = state.sources?.[id]?.mirror;   // the other side's version has the same level
+  const known = state.byKey.get(String(id))?.req || state.chars?.names?.[id]?.[2] || (mirror && state.chars?.names?.[mirror]?.[2]);
   if (known) return known;
   const lv = (state.itemSrc.get(id) || []).map((s) => s.lv).filter(Boolean);
   return lv.length ? Math.min(...lv) : 60;
 }
 const SOON = 3;   // upgrades up to this many levels above you count as "for your level"
 
-// the BiS list of one slot for a spec, as positive ids
-const bisList = (c, spec, slot) => (state.chars.bis?.[c.class]?.[spec]?.[slot] || []).map((x) => Math.abs(+x));
+// faction gear in your side's version: the lists name one side's piece (Theramore Pauldrons), a Horde character gets
+// the Horde one (Darkspear Pauldrons) - sources.json's side / mirror
+function sideId(id, c) {
+  const s = state.sources?.[id];
+  return s?.mirror && s.side && s.side !== c.faction?.[0] ? s.mirror : id;
+}
+// the BiS list of one slot for a spec, as positive ids, your side's versions
+const bisList = (c, spec, slot) => [...new Set((state.chars.bis?.[c.class]?.[spec]?.[slot] || []).map((x) => sideId(Math.abs(+x), c)))];
 
 // the spec whose list your gear matches best (wearing the BiS pick counts most)
 function guessSpec(c) {
@@ -720,6 +778,32 @@ function srcLine(id, c) {
   if (s.k === "mob") return `<span class="src">${whA("npc", s.id, s.npc)}${s.rank ? ` (${esc(s.rank)})` : ""}</span>`;
   if (s.k === "vendor") return `<span class="src">sold by ${esc(s.npc)}</span>`;
   return "";
+}
+
+// reputation gear on your BiS lists that beats what you wear, by faction: [{ faction, bg, top, items: [{ id, g, standing }] }]
+// (bg = a battleground faction, gained in that battleground); best place on a list first
+const STANDINGS = ["Friendly", "Honored", "Revered", "Exalted"];
+function repUpgrades(c, spec, high) {
+  const by = new Map();
+  const seen = new Set();
+  for (const [, slot] of GEAR_SLOTS) for (const id of bisList(c, spec, slot)) {
+    const s = state.sources?.[id];
+    const rep = s?.rep?.[c.faction?.[0]] || s?.rep?.any;
+    if (!rep || seen.has(id) || hiddenUp(id, c)) continue;
+    const g = itemGain(c, spec, id, high);
+    if (!g) continue;
+    seen.add(id);
+    const [faction, standing] = rep;
+    if (!by.has(faction)) by.set(faction, { faction, bg: s.k === "pvp", items: [] });
+    by.get(faction).items.push({ id, g, standing });
+  }
+  const out = [...by.values()];
+  for (const f of out) {
+    f.items.sort((a, b) => a.g.rank - b.g.rank || b.g.gain - a.g.gain);
+    f.top = f.items[0].g.rank;
+    f.need = f.items.reduce((m, x) => Math.max(m, STANDINGS.indexOf(x.standing)), 0);
+  }
+  return out.sort((a, b) => a.top - b.top || b.items.length - a.items.length);
 }
 
 // per slot: { slot, inv, worn, rank, ups: [ids ranked above what you wear] }; plus every upgrade id in one set
@@ -1111,6 +1195,15 @@ async function renderChar(p) {
   }).join("")}</tbody></table>${qups.length > QTOP ? `<details class="more-ups"><summary>${qups.length - QTOP} more</summary><ul class="ups">${qups.slice(QTOP).map((x) =>
     `<li>${x.ups.map((u) => `${itemA(u.id, u.name)} <span class="src">${SLOT_LABEL[u.g.slot]} · #${u.g.rank + 1}</span>`).join(", ")} ${whA("quest", x.qid, x.q.name)}${x.dungeon ? ` <span class="tag">${esc(x.dungeon)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}`
     : '<p class="empty-note">No quest rewards beat what you wear (for your level).</p>';
+
+  // overview: reputations whose gear beats what you wear
+  const reps = specs.length ? repUpgrades(c, spec, high) : [];
+  $("#c-rep").hidden = !specs.length;
+  $("#c-rep .panel-body").innerHTML = reps.length ? `<table class="rows up-list"><tbody>${reps.map((f) =>
+    `<tr><td class="name"><b>${esc(f.faction)}</b> ${f.bg ? '<span class="tag warn" title="Battleground reputation: earned inside that battleground">Battleground</span>' : ""}
+      <span class="muted">up to ${esc(STANDINGS[f.need])}</span>
+      <span class="sub">${f.items.map((x) => `${itemA(x.id)} <span class="src">${SLOT_LABEL[x.g.slot]} · ${esc(x.standing)}</span> ${x.g.rank === 0 ? '<span class="rank bis">BiS</span>' : `<span class="rank">#${x.g.rank + 1}</span>`}`).join("<br>")}</span></td></tr>`).join("")}</tbody></table>`
+    : '<p class="empty-note">No reputation gear on your lists beats what you wear' + ($("#c-nopvp").checked ? " (battleground reputations hidden with PvP)" : "") + ".</p>";
 
   // overview: farm plan, top 5
   $("#c-plan").hidden = !plan.length;
@@ -1563,6 +1656,7 @@ async function start() {
   state.farm = await getJSON("farming.json").catch(() => ({ zones: {}, items: {} }));
   state.buffs = await getJSON("buffs.json").catch(() => ({ kits: {} }));
   state.dmf = await getJSON("darkmoon.json").catch(() => ({ turnins: [] }));
+  state.de = await getJSON("disenchant.json").catch(() => ({}));
   loadKitEdits();
   $("#realm").innerHTML = state.realms.map((r) => `<option value="${esc(r.slug)}">${esc(r.label)}</option>`).join("");
   if (state.realms.length < 2) $("#realm").hidden = true;

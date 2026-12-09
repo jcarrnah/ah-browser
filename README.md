@@ -82,6 +82,15 @@ the tool maps them by name, or by the reward container they come out of (Questie
 and pattern; PvP; reputation; Undermine Reals; vendor; mob; container; world drop). Upgrades carry that label, crafted
 ones the materials at today's AH prices, and the Character page can hide PvP, world drops, and anything you could only
 buy above a gold cap (crafted items: their materials). The filters are remembered in the browser.
+Faction gear comes in an Alliance and a Horde version (Theramore Pauldrons / Darkspear Pauldrons, Highlander's /
+Defiler's, Stormpike / Frostwolf): sources.json pairs them (same slot, standing and item kind), so a character's lists
+show their own side's piece. **Rep to farm** (Overview) groups the reputation gear on your lists that beats what you
+wear by faction, with the standing each piece needs; battleground reputations are tagged and count as PvP.
+
+**Disenchant flips** (Home): gear listed below what its disenchant materials sell for (market price after the 5% cut),
+with the Enchanting skill it takes (the Classic rule by item level) and how many are listed under that value.
+`luajit tools\disenchant.lua` rebuilds `site/disenchant.json` from OneForAll's disenchant table (Classic chances, an
+estimate: Forever may differ).
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.
