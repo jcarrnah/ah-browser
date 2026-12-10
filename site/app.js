@@ -6,11 +6,16 @@
 
 const WOWHEAD = "forever";   // Wowhead site for links, icons and tooltips: Forever has its own new items (Classic lacks them)
 const PAGE = 100;
-const DEAL = 0.8;            // flips / "Below usual": lowest price at or under 80% of what it has been selling at
 const CUT = 0.95;            // what a sale pays after the auction house's 5%
 const MIN_SEEN = 4;          // scans an item needs before its "usual" price is trusted for flips and movers
 const MIN_SOLD = 3;          // flips: units that must look sold lately (stock dropping between scans), so a 400g
                              // listing that sits for weeks doesn't make its "usual" price look like a resale price
+// flips are planned for low risk: a smaller sure profit beats a big one that sits unsold
+const SALE_SHARE = 0.5;      // share of the stock drops between scans taken as real sales (the rest: expired, cancelled)
+const MAX_DAYS = 3;          // the units bought must sell within this many days, behind every cheaper listing left
+const MIN_MARGIN = 0.2;      // profit at least 20% of the gold put in, room for the price to slip
+const MIN_EACH = 1000;       // and at least 10s per unit
+const FALLING = 0.85;        // last 3 scans' price under 85% of the usual: falling, not a dip; no flip
 const MIN_PRICE = 2000;      // movers: both prices at least 20s (cheap items swing by whole percents on a copper)
 
 const $ = (s) => document.querySelector(s);
@@ -125,7 +130,8 @@ async function loadRealm(slug) {
     // resale price: what it has been selling at (sell), never above the usual asking price or the last two days' price
     // (recent), so a price that has been sliding for days doesn't look like a bargain
     r.resell = r.solid && (r.sold ?? 0) >= MIN_SOLD && r.sell ? Math.min(r.sell, r.usual, r.recent ?? Infinity) : null;
-    r.flip = r.resell && r.min != null && r.min <= r.resell * DEAL ? Math.round(r.resell * CUT - r.min) : null;
+    r.plan = planFlip(r, data.usualDays || 14);
+    r.flip = r.plan ? r.plan.profit : null;
     r.vflip = r.vendor && r.min != null && r.min < r.vendor ? r.vendor - r.min : null;
     r.lname = r.name.toLowerCase();
     return r;
@@ -218,17 +224,64 @@ function countUnder(r, price) {
   return r.min != null && r.min < price ? 1 : 0;
 }
 
+// ---------------------------------------------------------------- flip planning
+
+// The best low-risk flip for an item, or null: { n, cost, price, profit, each, days, ahead, blind }.
+// Buys the n cheapest units and relists them at `price` (the resale price, or a copper under a cheaper listing that
+// is left), so `ahead` units are still listed below it. Sales per day = drops between scans × SALE_SHARE / window.
+// days = (ahead + n) / that rate, at most MAX_DAYS. Picks the most total profit that passes MIN_MARGIN and MIN_EACH.
+// Without the scan's price breakdown (blind), only the lowest unit is known: buy 1 and count every other unit listed
+// as ahead of it.
+function planFlip(r, windowDays) {
+  if (!r.resell || r.min == null || (r.recent && r.usual && r.recent < r.usual * FALLING)) return null;
+  const rate = ((r.sold || 0) * SALE_SHARE) / windowDays;
+  if (rate <= 0) return null;
+  const R = r.resell;
+  const ok = (n, cost, price, ahead) => {
+    const profit = Math.round(n * price * CUT - cost), days = (ahead + n) / rate;
+    return days <= MAX_DAYS && profit >= n * MIN_EACH && profit >= cost * MIN_MARGIN ? { n, cost, price, profit, each: Math.round(profit / n), days, ahead } : null;
+  };
+  const L = r.listings || [];
+  if (!(L.length && L[0].length === 2)) {
+    const p = ok(1, r.min, R, Math.max(0, (r.qty || 1) - 1));
+    return p && Object.assign(p, { blind: true });
+  }
+  const units = [];   // unit prices, cheapest first, only as many as could sell in time
+  for (const [price, q] of L) {
+    for (let i = 0; i < q && units.length < rate * MAX_DAYS + 1; i++) units.push(price);
+  }
+  let best = null, cost = 0;
+  for (let n = 1; n <= units.length && n <= rate * MAX_DAYS; n++) {
+    cost += units[n - 1];
+    // what's left on the auction house after buying n: the rest of the ladder
+    const left = [];
+    let skip = n;
+    for (const [price, q] of L) { const take = Math.min(skip, q); skip -= take; if (q > take) left.push([price, q - take]); }
+    const prices = new Set([R]);
+    for (const [price] of left) if (price - 1 < R) prices.add(price - 1);
+    for (const price of prices) {
+      if (price <= 0) continue;
+      const ahead = left.filter(([p]) => p <= price).reduce((s, [, q]) => s + q, 0);
+      const p = ok(n, cost, price, ahead);
+      if (p && (!best || p.profit > best.profit || (p.profit === best.profit && p.days < best.days))) best = p;
+    }
+  }
+  return best;
+}
+
+const daysText = (d) => (d < 1 ? "under a day" : `~${Math.ceil(d)} day${Math.ceil(d) === 1 ? "" : "s"}`);
+
 function renderHome() {
   const rows = state.rows;
   const d = state.data;
 
   const vflips = rows.filter((r) => r.vflip && r.vflip >= 50).length;
-  const flips = rows.filter((r) => r.flip && r.flip >= 1000).length;
+  const flips = rows.filter((r) => r.flip).length;
   const stat = (label, html, small) => `<div class="stat"><b>${label}</b><span>${html}</span>${small ? `<small>${small}</small>` : ""}</div>`;
   $("#h-summary").innerHTML = [
     stat("Last scan", ago(d.t), stamp(d.t)),
     stat("On the auction house", `${d.auctions.toLocaleString()} auctions`, `${rows.length.toLocaleString()} different items`),
-    stat("Flips", flips.toLocaleString(), "10s+ profit each after the cut"),
+    stat("Flips", flips.toLocaleString(), `sell within ${MAX_DAYS} days, ${Math.round(MIN_MARGIN * 100)}%+ profit`),
     stat("Vendor flips", vflips.toLocaleString(), "listed under the vendor price"),
   ].join("");
 
@@ -244,12 +297,12 @@ function renderHome() {
     + (gone ? `<p class="empty-note">${gone} wanted item${gone === 1 ? " isn't" : "s aren't"} on the auction house right now.</p>` : "");
 
   const top = (list, key, n = 10) => list.sort((a, b) => b[key] - a[key]).slice(0, n);
-  $("#h-deals .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.flip && r.flip >= 1000), "flip"), [
-    [(r) => cellLabel("Buy at", money(r.min))],
-    [(r) => `<span title="Usual asking price ${esc(money(r.usual))}">${cellLabel("Sells at", money(r.resell))}</span>`, "num hide-s"],
-    [(r) => cellLabel("Sold, 2 wk", `~${r.sold}`), "num hide-s"],
-    [(r) => cellLabel("Profit each", `<span class="pos">${money(r.flip)}</span>`)],
-  ], "No flips worth 10s or more in this scan.");
+  $("#h-deals .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.flip), "flip"), [
+    [(r) => cellLabel("Buy", `${r.plan.n > 1 ? r.plan.n + " for " : ""}${money(r.plan.cost)}`)],
+    [(r) => `<span title="What it has been selling at: ${esc(moneyText(r.resell))}">${cellLabel("Relist at", money(r.plan.price))}</span>`, "num hide-s"],
+    [(r) => `<span title="${r.plan.ahead} cheaper listing${r.plan.ahead === 1 ? "" : "s"} left ahead of yours${r.plan.blind ? " (no price breakdown in this scan: every other one counted)" : ""}; about ${r.sold} sold in 2 weeks">${cellLabel("Sells in", daysText(r.plan.days))}</span>`, "num hide-s"],
+    [(r) => cellLabel("Profit", `<span class="pos">${money(r.plan.profit)}</span>`)],
+  ], "No safe flips in this scan.");
   // disenchant flips: gear listed under what its materials sell for (10s or more each)
   const de = [];
   for (const r of rows) {
@@ -1372,8 +1425,12 @@ async function showItem(key) {
   ].join("");
 
   const callouts = [];
-  if (r.flip && r.flip > 0) callouts.push(`<div class="callout"><h3>Flip</h3><p>Buy the lowest at ${money(r.min)}, relist near ${money(r.resell)}, what it has been selling at (about ${r.sold} sold in 2 weeks):
-    <b class="pos">${money(r.flip)}</b> each after the 5% cut.${r.seen < 8 ? " Few scans so far: check the chart before buying big." : ""}</p></div>`);
+  if (r.plan) {
+    const p = r.plan;
+    callouts.push(`<div class="callout"><h3>Flip</h3><p>Buy ${p.n > 1 ? `the ${p.n} cheapest (${money(p.cost)} in all)` : `the lowest at ${money(p.cost)}`}, relist at ${money(p.price)}:
+    <b class="pos">${money(p.profit)}</b> profit after the 5% cut (${Math.round((p.profit / p.cost) * 100)}%). ${p.ahead ? `${p.ahead} cheaper listing${p.ahead === 1 ? "" : "s"} would still be ahead of yours; ` : "Yours would be the cheapest; "}at about ${r.sold} sold in 2 weeks
+    (half counted, since expired auctions look like sales) it should sell in ${daysText(p.days)}.${p.blind ? " This scan has no price breakdown for it, so check the other listings in-game first." : ""}${r.seen < 8 ? " Few scans so far: check the chart before buying." : ""}</p></div>`);
+  }
   if (r.vflip) callouts.push(`<div class="callout"><h3>Vendor flip</h3><p>Listed at ${money(r.min)}, a vendor pays ${money(r.vendor)}: <b class="pos">${money(r.vflip)}</b> each, no waiting.</p></div>`);
   $("#i-flip").innerHTML = callouts.join("");
   await loadGrind();
