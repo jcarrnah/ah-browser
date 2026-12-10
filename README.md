@@ -90,7 +90,8 @@ wear by faction, with the standing each piece needs; battleground reputations ar
 **Disenchant flips** (Home): gear listed below what its disenchant materials sell for (market price after the 5% cut),
 with the Enchanting skill it takes (the Classic rule by item level) and how many are listed under that value.
 `luajit tools\disenchant.lua` rebuilds `site/disenchant.json` from OneForAll's disenchant table (Classic chances, an
-estimate: Forever may differ).
+estimate: Forever may differ). Values count the low end of each "1-2" roll: three ilvl 61 epics gave 1 Nexus
+Crystal each on Forever.
 
 `site/data` is the history (each scan is appended; it isn't in git, so keep the folder). It includes the old AHSnap
 scans. Item details are kept in `site/data/items-meta.json`.

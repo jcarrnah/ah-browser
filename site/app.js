@@ -188,8 +188,9 @@ function deSkill(ilvl, q) {
   const s = ilvl <= 20 ? 1 : ilvl <= 60 ? 25 * Math.ceil((ilvl - 20) / 5) : 225;
   return q >= 4 ? Math.max(225, s) : s;
 }
-// what disenchanting one item is worth: { v: copper after the AH cut on the materials, parts: [[id, chance, avg]] }, or
-// null when it can't be disenchanted or its main material has no price
+// what disenchanting one item is worth: { v: copper after the AH cut on the materials, parts: [[id, chance, count]] },
+// or null when it can't be disenchanted or its main material has no price. Counts are the table's minimum, not its
+// average: three ilvl 61 epics the user disenchanted on Forever (2026-12-09) gave 1 Nexus Crystal each, not "1-2".
 function deValue(r) {
   const tiers = state.de?.[r.quality];
   if (!tiers || !r.ilvl || !["Armor", "Weapon"].includes(r.type) || NO_DE.has(r.slot || "")) return null;
@@ -201,9 +202,9 @@ function deValue(r) {
     const m = state.byKey.get(String(id));
     const p = m?.market ?? m?.min;
     if (p == null) { if (ch >= 0.5) return null; continue; }
-    v += ch * (lo + hi) / 2 * p;
+    v += ch * lo * p;
   }
-  return { v: v * CUT, parts: parts.map(([id, ch, lo, hi]) => [id, ch, (lo + hi) / 2]) };
+  return { v: v * CUT, parts: parts.map(([id, ch, lo]) => [id, ch, lo]) };
 }
 // how many of an item are listed below a price (the scan's price breakdown, else just the lowest)
 function countUnder(r, price) {
