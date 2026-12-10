@@ -32,7 +32,7 @@ DEFAULT_WOW = r"C:\BNET\World of Warcraft\_forever_"
 SHARDS = 64          # history files per realm (itemID % SHARDS)
 MARKET_DEPTH = 0.15  # market price = the unit price this far into the stock (skips a few odd listings)
 USUAL_DAYS = 14      # "usual" price = median market price over this many days before the scan
-RECENT_SCANS = 3     # "recent" price = median market price over this many scans before this one (catches falling prices)
+RECENT_SCANS = 3     # "recent" price = median market price over the last this-many scans, this one included (catches falling prices)
 
 
 # ---------------------------------------------------------------- SavedVariables (Lua) reader
@@ -556,9 +556,8 @@ def write_latest(d, key, latest, meta, shard):
     weekT say when: scans can be days apart, so the site names the date instead of saying "24 h");
     qday: the quantity then; seen: how many scans have the item (how much to trust "usual");
     sold / sell: units that look sold over the usual window and the price they went at (see sales());
-    recent: the median market price over the last RECENT_SCANS scans before this one (within a week), so a price that
-    has been falling for days
-    doesn't look like a bargain against the two-week numbers"""
+    recent: the median market price over the last RECENT_SCANS scans, this one included (within a week), so a price
+    that has been falling for days, or crashed this scan, doesn't look like a bargain against the two-week numbers"""
     t, auctions, items = latest
     since = t - USUAL_DAYS * 86400
     scan_times = [s[0] for s in load(os.path.join(d, "scans.json"), [])]
@@ -570,7 +569,7 @@ def write_latest(d, key, latest, meta, shard):
         past = [h[2] for h in hist if since <= h[0] < t and h[2]]
         usual = round(median(past)) if len(past) >= 2 else None
         sold, sell = sales(hist, since, t)
-        near = [h[2] for h in hist if t - 7 * 86400 <= h[0] < t and h[2]][-RECENT_SCANS:]
+        near = [h[2] for h in hist if t - 7 * 86400 <= h[0] <= t and h[2]][-RECENT_SCANS:]
         recent = round(median(near)) if near else None
         at = {h[0]: h for h in hist}
         dayp, weekp = at.get(day_t), at.get(week_t)
