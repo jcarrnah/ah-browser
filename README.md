@@ -87,6 +87,11 @@ Defiler's, Stormpike / Frostwolf): sources.json pairs them (same slot, standing 
 show their own side's piece. **Rep to farm** (Overview) groups the reputation gear on your lists that beats what you
 wear by faction, with the standing each piece needs; battleground reputations are tagged and count as PvP.
 
+**Flips** (Home) use what an item has actually been selling at, not its asking price: `sold` / `sell` in latest.json
+guess sales from the stock dropping between scans (cheapest listings first; expired auctions look the same, so it's
+rough). An item needs about 3 sales in the 14-day window to count, so a listing that sits unsold for weeks at 400g
+never makes a cheaper one look like a flip.
+
 **Disenchant flips** (Home): gear listed below what its disenchant materials sell for (market price after the 5% cut),
 with the Enchanting skill it takes (the Classic rule by item level) and how many are listed under that value.
 `luajit tools\disenchant.lua` rebuilds `site/disenchant.json` from OneForAll's disenchant table (Classic chances, an

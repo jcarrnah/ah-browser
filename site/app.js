@@ -6,9 +6,11 @@
 
 const WOWHEAD = "forever";   // Wowhead site for links, icons and tooltips: Forever has its own new items (Classic lacks them)
 const PAGE = 100;
-const DEAL = 0.8;            // "Below usual" = lowest price at or under 80% of the usual market price
+const DEAL = 0.8;            // flips / "Below usual": lowest price at or under 80% of what it has been selling at
 const CUT = 0.95;            // what a sale pays after the auction house's 5%
 const MIN_SEEN = 4;          // scans an item needs before its "usual" price is trusted for flips and movers
+const MIN_SOLD = 3;          // flips: units that must look sold lately (stock dropping between scans), so a 400g
+                             // listing that sits for weeks doesn't make its "usual" price look like a resale price
 const MIN_PRICE = 2000;      // movers: both prices at least 20s (cheap items swing by whole percents on a copper)
 
 const $ = (s) => document.querySelector(s);
@@ -120,7 +122,9 @@ async function loadRealm(slug) {
     r.d1 = r.day && r.market != null ? r.market / r.day - 1 : null;
     r.w1 = r.week && r.market != null ? r.market / r.week - 1 : null;
     r.solid = (r.seen ?? 0) >= MIN_SEEN && r.usual != null;
-    r.flip = r.solid && r.min != null && r.min <= r.usual * DEAL ? Math.round(r.usual * CUT - r.min) : null;
+    // resale price: what it has been selling at (sell), never above the usual asking price
+    r.resell = r.solid && (r.sold ?? 0) >= MIN_SOLD && r.sell ? Math.min(r.sell, r.usual) : null;
+    r.flip = r.resell && r.min != null && r.min <= r.resell * DEAL ? Math.round(r.resell * CUT - r.min) : null;
     r.vflip = r.vendor && r.min != null && r.min < r.vendor ? r.vendor - r.min : null;
     r.lname = r.name.toLowerCase();
     return r;
@@ -241,7 +245,8 @@ function renderHome() {
   const top = (list, key, n = 10) => list.sort((a, b) => b[key] - a[key]).slice(0, n);
   $("#h-deals .panel-body").innerHTML = rowsTable(top(rows.filter((r) => r.flip && r.flip >= 1000), "flip"), [
     [(r) => cellLabel("Buy at", money(r.min))],
-    [(r) => cellLabel("Usual", money(r.usual)), "num hide-s"],
+    [(r) => `<span title="Usual asking price ${esc(money(r.usual))}">${cellLabel("Sells at", money(r.resell))}</span>`, "num hide-s"],
+    [(r) => cellLabel("Sold, 2 wk", `~${r.sold}`), "num hide-s"],
     [(r) => cellLabel("Profit each", `<span class="pos">${money(r.flip)}</span>`)],
   ], "No flips worth 10s or more in this scan.");
   // disenchant flips: gear listed under what its materials sell for (10s or more each)
@@ -1288,7 +1293,7 @@ function filter() {
     (!type || r.type === type) && (!sub || r.subtype === sub) && (!slot || SLOTS[r.slot] === slot) &&
     (qual == null || (r.quality ?? 1) >= qual) &&
     (lmin == null || (r.req || 0) >= lmin) && (lmax == null || (r.req || 0) <= lmax) &&
-    (!deals || (r.usual && r.min != null && r.min <= r.usual * DEAL)) &&
+    (!deals || r.flip > 0) &&
     (!starred || state.stars.has(r.key)));
   const k = state.sort, d = state.dir;
   rows.sort((a, b) => {
@@ -1366,7 +1371,7 @@ async function showItem(key) {
   ].join("");
 
   const callouts = [];
-  if (r.flip && r.flip > 0) callouts.push(`<div class="callout"><h3>Flip</h3><p>Buy the lowest at ${money(r.min)}, relist near the usual ${money(r.usual)}:
+  if (r.flip && r.flip > 0) callouts.push(`<div class="callout"><h3>Flip</h3><p>Buy the lowest at ${money(r.min)}, relist near ${money(r.resell)}, what it has been selling at (about ${r.sold} sold in 2 weeks):
     <b class="pos">${money(r.flip)}</b> each after the 5% cut.${r.seen < 8 ? " Few scans so far: check the chart before buying big." : ""}</p></div>`);
   if (r.vflip) callouts.push(`<div class="callout"><h3>Vendor flip</h3><p>Listed at ${money(r.min)}, a vendor pays ${money(r.vendor)}: <b class="pos">${money(r.vflip)}</b> each, no waiting.</p></div>`);
   $("#i-flip").innerHTML = callouts.join("");

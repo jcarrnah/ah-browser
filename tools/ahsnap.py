@@ -532,13 +532,29 @@ def ingest_realm(key, by_time, meta, realms_index):
 
 
 LATEST_FIELDS = ["key", "name", "quality", "ilvl", "req", "type", "subtype", "slot", "icon", "vendor",
-                 "qty", "auctions", "min", "market", "usual", "listings", "day", "week", "qday", "seen"]
+                 "qty", "auctions", "min", "market", "usual", "listings", "day", "week", "qday", "seen", "sold", "sell"]
+
+
+def sales(hist, since, t):
+    """Guess what sold from the scans: (units, price). Between two scans, a drop in the quantity listed counts as
+    that many sales at the earlier scan's lowest price (the cheapest go first). Expired auctions look the same, so
+    it's a rough guess, but an item whose stock never drops (a 400g listing sitting for weeks) shows 0 sold.
+    price: the median of those lowest prices, weighted by units; None when nothing dropped."""
+    seen = [h for h in hist if since <= h[0] <= t]
+    units, prices = 0, []
+    for a, b in zip(seen, seen[1:]):
+        drop = (a[3] or 0) - (b[3] or 0)
+        if drop > 0 and a[1]:
+            units += drop
+            prices += [a[1]] * min(drop, 50)
+    return units, (round(median(prices)) if prices else None)
 
 
 def write_latest(d, key, latest, meta, shard):
     """day / week: the market price at one reference scan, the latest at least 20 h / 6.5 days back (dayT /
     weekT say when: scans can be days apart, so the site names the date instead of saying "24 h");
-    qday: the quantity then; seen: how many scans have the item (how much to trust "usual")"""
+    qday: the quantity then; seen: how many scans have the item (how much to trust "usual");
+    sold / sell: units that look sold over the usual window and the price they went at (see sales())"""
     t, auctions, items = latest
     since = t - USUAL_DAYS * 86400
     scan_times = [s[0] for s in load(os.path.join(d, "scans.json"), [])]
@@ -549,12 +565,13 @@ def write_latest(d, key, latest, meta, shard):
         hist = shard(item).get(item, [])
         past = [h[2] for h in hist if since <= h[0] < t and h[2]]
         usual = round(median(past)) if len(past) >= 2 else None
+        sold, sell = sales(hist, since, t)
         at = {h[0]: h for h in hist}
         dayp, weekp = at.get(day_t), at.get(week_t)
         m = meta.get(item) or meta.get(item.split(".")[0]) or parse_item("")
         rows.append([item, m["name"] or ("Item " + item), m["quality"], m["ilvl"], m["req"], m["type"], m["subtype"],
                      m["slot"], m["icon"], m["vendor"], qty, n, lo, mkt, usual, listings,
-                     dayp[2] if dayp else None, weekp[2] if weekp else None, dayp[3] if dayp else None, len(hist)])
+                     dayp[2] if dayp else None, weekp[2] if weekp else None, dayp[3] if dayp else None, len(hist), sold, sell])
     rows.sort(key=lambda r: r[1].lower())
     save(os.path.join(d, "latest.json"), {
         "realm": key, "t": t, "auctions": auctions, "shards": SHARDS, "usualDays": USUAL_DAYS,
