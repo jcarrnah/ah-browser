@@ -92,11 +92,12 @@ guess sales from the stock dropping between scans (cheapest listings first; expi
 rough). An item needs about 3 sales in the 14-day window to count, so a listing that sits unsold for weeks at 400g
 never makes a cheaper one look like a flip. The resale price is also capped at `recent` (the median of the last 3 scans),
 so prices that have been falling for days don't show up as bargains.
-Flips are planned for low risk (`planFlip` in app.js): buy the n cheapest units, relist at the resale price or a
-copper under a cheaper listing that is left, and count the units still listed below yours. Sales per day are the stock
-drops × 0.5 (expiries look like sales) over the window. A flip is shown only if your units sell within 3 days behind
-that queue, it makes 20%+ of the gold put in and 10s+ per unit, and the last 3 scans aren't under 85% of the usual
-price (falling, not a dip). Items without a price breakdown in the scan buy 1 and count every other unit as ahead.
+Flips are planned for low risk (`planFlip` in app.js): buy the n cheapest units and relist them as the cheapest
+listing left, at the resale price or a copper under the next listing, so nothing is listed below yours. Sales per day
+are the stock drops × 0.5 (expiries look like sales) over the window, and the n units must sell within 3 days. A flip
+also needs 20%+ of the gold put in and 10s+ per unit, a price that isn't falling (last 3 scans under 85% of the usual
+or of a day ago) and stock that isn't flooding (1.5x a day ago). Items without a price breakdown in the scan qualify
+only when a single unit is listed.
 
 **Disenchant flips** (Home): gear listed below what its disenchant materials sell for (market price after the 5% cut),
 with the Enchanting skill it takes (the Classic rule by item level) and how many are listed under that value.
