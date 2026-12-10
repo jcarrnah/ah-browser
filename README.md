@@ -90,7 +90,8 @@ wear by faction, with the standing each piece needs; battleground reputations ar
 **Flips** (Home) use what an item has actually been selling at, not its asking price: `sold` / `sell` in latest.json
 guess sales from the stock dropping between scans (cheapest listings first; expired auctions look the same, so it's
 rough). An item needs about 3 sales in the 14-day window to count, so a listing that sits unsold for weeks at 400g
-never makes a cheaper one look like a flip.
+never makes a cheaper one look like a flip. The resale price is also capped at `recent` (the median of the last 3 scans),
+so prices that have been falling for days don't show up as bargains.
 
 **Disenchant flips** (Home): gear listed below what its disenchant materials sell for (market price after the 5% cut),
 with the Enchanting skill it takes (the Classic rule by item level) and how many are listed under that value.

@@ -122,8 +122,9 @@ async function loadRealm(slug) {
     r.d1 = r.day && r.market != null ? r.market / r.day - 1 : null;
     r.w1 = r.week && r.market != null ? r.market / r.week - 1 : null;
     r.solid = (r.seen ?? 0) >= MIN_SEEN && r.usual != null;
-    // resale price: what it has been selling at (sell), never above the usual asking price
-    r.resell = r.solid && (r.sold ?? 0) >= MIN_SOLD && r.sell ? Math.min(r.sell, r.usual) : null;
+    // resale price: what it has been selling at (sell), never above the usual asking price or the last two days' price
+    // (recent), so a price that has been sliding for days doesn't look like a bargain
+    r.resell = r.solid && (r.sold ?? 0) >= MIN_SOLD && r.sell ? Math.min(r.sell, r.usual, r.recent ?? Infinity) : null;
     r.flip = r.resell && r.min != null && r.min <= r.resell * DEAL ? Math.round(r.resell * CUT - r.min) : null;
     r.vflip = r.vendor && r.min != null && r.min < r.vendor ? r.vendor - r.min : null;
     r.lname = r.name.toLowerCase();
