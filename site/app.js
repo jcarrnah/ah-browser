@@ -1732,6 +1732,26 @@ async function start() {
   await loadRealm(p.get("r") || saved || state.realms[0].slug);
   await route();
 
+  // A tab left open keeps the data it loaded: look for a newer scan when the tab comes back and every 2 minutes.
+  let checking = false;
+  const checkNewScan = async () => {
+    if (checking || document.hidden) return;
+    checking = true;
+    try {
+      const realms = await getJSON("data/realms.json");
+      const now = realms.find((r) => r.slug === state.realm.slug);
+      if (now && now.t > state.realm.t) {
+        state.realms = realms;
+        if (state.chars) { state.chars = null; await loadChars(); } // characters are saved by the same /reload
+        await loadRealm(now.slug);
+        await route();
+      }
+    } catch (_) { /* offline or signed out: try again later */ }
+    checking = false;
+  };
+  document.addEventListener("visibilitychange", checkNewScan);
+  setInterval(checkNewScan, 120000);
+
   // browse controls
   let typing;
   $("#q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(update, 150); });
