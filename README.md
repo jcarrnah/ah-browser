@@ -43,6 +43,10 @@ Character page. The site is behind Cloudflare Access, since this is personal.
    and deploys to Cloudflare. Nothing to click. (`publish.cmd` does it by hand; `preview.cmd` serves it locally at
    http://localhost:8788.)
 
+Without scanning: Crafter's Journal's Windows app keeps the latest scan any player uploaded of your auction house in
+the `CraftersJournalData` addon folder. The watcher sees that file change and adds the scan to the site too, when it's
+at least 2 hours newer than the last one there and not a partial scan. Your own scans are always added.
+
 The watcher is set up with:
 
     python ..\auctionator-sync\auctionator_sync.py --install --after "python \"<this repo>\tools\ahsnap.py\" auto"

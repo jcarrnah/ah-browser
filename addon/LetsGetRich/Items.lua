@@ -1,5 +1,5 @@
 -- Items: item details (name, quality, level, type, icon...) for the AH Browser site. The prices come from
--- Crafter's Journal's scans (tools/ahsnap.py reads them); the site needs the names, which only the game knows
+-- Crafter's Journal's scans, yours and the community's (tools/ahsnap.py reads them); the site needs the names, which only the game knows
 -- (WoW Forever has custom items). After login, this quietly looks up the items in the scans that the site
 -- doesn't have yet (Known.lua, written by tools/ahsnap.py, lists the ones it has), a few a second and never in
 -- combat, and saves them in LetsGetRichDB.items (written at /reload or logout). Each lookup of an item the
@@ -43,12 +43,22 @@ function I.Missing(items, skip)
   skip = skip or {}
   local failed = type(ns.db.itemsFailed) == "table" and ns.db.itemsFailed or {}
   local out = {}
+  local function Add(id)
+    id = tonumber(id)
+    local k = id and tostring(id)
+    if k and not items[k] and not skip[k] and not failed[k] then skip[k] = true; out[#out + 1] = id end
+  end
   local scans = type(CraftersJournalDB) == "table" and type(CraftersJournalDB.scans) == "table" and CraftersJournalDB.scans or {}
   for _, scan in pairs(scans) do
     for id in pairs(type(scan) == "table" and type(scan.items) == "table" and scan.items or {}) do
-      id = tonumber(id)
-      local k = id and tostring(id)
-      if k and not items[k] and not skip[k] and not failed[k] then skip[k] = true; out[#out + 1] = id end
+      Add(id)
+    end
+  end
+  -- other players' scans, from Crafter's Journal's Windows app: items = ";id:min:quantity:listings:median:average;..."
+  local shared = type(CraftersJournalPrices) == "table" and CraftersJournalPrices.houses
+  for _, house in pairs(type(shared) == "table" and shared or {}) do
+    if type(house) == "table" and type(house.items) == "string" then
+      for id in house.items:gmatch(";(%d+):") do Add(id) end
     end
   end
   table.sort(out)

@@ -31,6 +31,7 @@ DATA = os.path.join(SITE, "data")
 DEFAULT_WOW = r"C:\BNET\World of Warcraft\_forever_"
 SHARDS = 64          # history files per realm (itemID % SHARDS)
 MARKET_DEPTH = 0.15  # market price = the unit price this far into the stock (skips a few odd listings)
+COMMUNITY_LEAD = 2 * 3600  # a community scan is added only when this much newer than our last one (each adds ~180 KB of history)
 USUAL_DAYS = 14      # "usual" price = median market price over this many days before the scan
 RECENT_SCANS = 3     # "recent" price = median market price over the last this-many scans, this one included (catches falling prices)
 
@@ -247,6 +248,8 @@ def median(xs):
 # Scans come from Crafter's Journal (CraftersJournalDB.scans, one per auction house, the latest of each account:
 # per item min/avg/median unit price, quantity, auctions, and for some items a price ladder). auctionator-sync's
 # watcher runs "auto" after every merge, so each new scan is picked up before the next one replaces it.
+# Other players' scans come from its Windows app, which writes the latest one of our auction house to the
+# CraftersJournalData addon (see community_scans).
 # Old AHSnap scans (AHSnapDB, full listings) are still read, so their history stays.
 # Item names and details come from the LetsGetRich addon (LetsGetRichDB.items) and AHSnap's old ones.
 
@@ -296,6 +299,57 @@ def cj_record(scan):
         qty, n = num(it.get("quantity")) or 0, num(it.get("listings")) or 0
         items[str(item_id)] = (qty, n, lo, mkt, (num(it.get("avgUnit")) or 0) * qty, steps)
     return scan["time"], num(scan.get("total")) or sum(v[1] for v in items.values()), items
+
+
+def community_file(wow):
+    return os.path.join(wow, "Interface", "AddOns", "CraftersJournalData", "Data.lua")
+
+
+def community_scans(wow):
+    """{realm key: scan} from the Crafter's Journal app's data file: the latest scan any player uploaded, in the
+    shape cj_record reads. The prices are packed strings (the format is described in Crafter's Journal's
+    CommunityPrices.lua): items ";id:min:quantity:listings:median:average", ladder ";id=price,quantity,price,..."."""
+    try:
+        with open(community_file(wow), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:  # the app isn't installed
+        return {}
+    start = re.search(r"^CraftersJournalPrices\s*=", text, re.M)
+    data = parse_saved_variables(text[start.start():]).get("CraftersJournalPrices") if start else None
+    if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("houses"), dict):
+        return {}
+    out = {}
+    for key, house in data["houses"].items():
+        if not isinstance(house, dict) or not num(house.get("time")) or not re.match(r"gm\d+-\w+$", str(key)):
+            continue
+        items = {}
+        for row in re.findall(r"(\d+):(\d+):(\d+):(\d+):(\d+):(\d+)", str(house.get("items") or "")):
+            item, lo, qty, n, med, avg = map(int, row)
+            if lo and qty:
+                items[item] = {"minUnit": lo, "quantity": qty, "listings": n, "median": med, "avgUnit": avg}
+        for item, steps in re.findall(r"(\d+)=([\d,]+)", str(house.get("ladder") or "")):
+            steps = [int(x) for x in steps.split(",") if x]
+            if int(item) in items and len(steps) % 2 == 0 and all(steps):
+                items[int(item)]["ladder"] = steps
+        if items:
+            out[key] = {"time": num(house["time"]), "total": house.get("total"), "items": items}
+    return out
+
+
+def add_community(scans, community, now=None):
+    """Adds the community scans worth keeping to scans ({realm key: {t: record}}): not from the future (a wrong
+    clock would block every later scan), COMMUNITY_LEAD newer than our last one (this also drops our own scan
+    coming back), and not a partial one (the missing stock would look sold)."""
+    for key, sc in community.items():
+        t, done = sc["time"], load(os.path.join(DATA, slug(key), "scans.json"), [])
+        if t not in {s[0] for s in done}:  # one we already have stays readable, to rebuild latest.json
+            last = max([s[0] for s in done] + list(scans.get(key, {})), default=0)
+            if t > (now or time.time()) + 600 or t - last < COMMUNITY_LEAD:
+                continue
+            if done and len(sc["items"]) < done[-1][2] / 2:
+                print("  %s: community scan skipped, only %d items" % (key, len(sc["items"])))
+                continue
+        scans.setdefault(key, {}).setdefault(t, lambda sc=sc: cj_record(sc))
 
 
 def ahsnap_record(scan):
@@ -452,6 +506,7 @@ def write_known(known):
 
 def ingest(wow, quiet=False):
     scans, meta_raw = collect(wow)
+    add_community(scans, community_scans(wow))
     if not scans:
         print("No scans found under %s\\WTF yet. Scan with Crafter's Journal, then /reload." % wow)
         return 0
