@@ -1076,7 +1076,7 @@ async function renderPlan(p) {
 const CTABS = ["over", "mine", "gear", "dng", "log"];
 // My plan (plan.json): the pieces you picked yourself, ✓ the ones you wear or carry, and how to get the rest.
 // { html, have, total }, or null when your class has no plan
-function myPlan(c) {
+function myPlan(c, spec, high) {
   const plan = state.myPlan?.[c.class];
   if (!plan) return null;
   const done = new Set(c.completed || []);
@@ -1131,8 +1131,38 @@ function myPlan(c) {
     }).join("");
     return `<h3 class="plan-part">${esc(part.title)} <span class="muted small">still to buy: about ${money(cost)}</span></h3><table class="rows up-list q-ups my-plan"><tbody>${steps}</tbody></table>`;
   }).join("");
+  // by dungeon: plan pieces, questline hand-ins and steps, and the pre-raid list's top picks that beat what you wear
+  // (runs: [quest ids, part, text, how many of the quests it takes when it's more than any one])
+  const TOP = 4;
+  const picks = new Map(plan.slots.flatMap((x) => x.items.map(([id, name, q]) => [id, { name, q }])));
+  const hand = new Map((plan.chain?.parts || []).flatMap((part, i) => part.steps.filter((x) => !x.q.some((qid) => done.has(qid)))
+    .flatMap((x) => (x.items || []).map(([id, name]) => [id, { name, part: i + 1 }]))));
+  const runHtml = state.dungeons.map((d) => {
+    const seen = new Set(), rows = [];
+    const drops = [...(d.bosses || []).flatMap((b) => (b.loot || []).map((l) => [l, b.name])), ...(d.trash || []).map((l) => [l, "trash"])];
+    for (const [l, boss] of drops) {
+      const id = l[0];
+      if (seen.has(id) || has(id)) continue;
+      const g = spec ? itemGain(c, spec, id, high) : null;
+      const up = g && g.rank < TOP && !hiddenUp(id, c) ? g : null;
+      const w = picks.has(id) ? 0 : hand.has(id) ? 1 : up ? 2 : 3;
+      if (w === 3) continue;
+      seen.add(id);
+      const tag = w === 0 ? '<span class="rank bis">your plan</span>' : w === 1 ? `<span class="rank bis">hand-in, part ${hand.get(id).part}</span>`
+        : `<span class="rank">${SLOT_LABEL[up.slot]} #${up.rank + 1} pre-raid</span>`;
+      rows.push({ w, html: `<div class="plan-item">${itemA(id, l[1], l[3])}${tag} <span class="muted small">${esc(boss)}${typeof l[4] === "number" ? ` ${l[4]}%` : ""}</span></div>` });
+    }
+    const steps = (plan.runs?.[d.name] || []).filter(([qs, , , n]) => qs.filter((qid) => done.has(qid)).length < (n || 1));
+    if (!rows.length && !steps.length) return null;
+    rows.sort((a, b) => a.w - b.w);
+    return { score: rows.reduce((t, x) => t + [4, 3, 1][x.w], 0) + steps.length * 2,
+      html: `<tr><td class="name"><b>${esc(d.name)}</b> <span class="muted small">${esc(d.level || "")}</span>${rows.map((x) => x.html).join("")}${
+        steps.map(([, part, text]) => `<span class="sub">Questline part ${part}: ${esc(text)}</span>`).join("")}</td></tr>` };
+  }).filter(Boolean).sort((a, b) => b.score - a.score);
+  const runs = runHtml.length ? `<h2 class="plan-chain">By dungeon</h2><p class="empty-note">What to get where, most useful first: your plan's pieces, Shadowcraft to hand in, questline steps, and the top ${TOP} per slot on OneForAll's pre-raid ${esc(spec || "")} list that beat what you wear. The filters above apply to the pre-raid picks.</p>
+    <table class="rows up-list q-ups my-plan"><tbody>${runHtml.map((x) => x.html).join("")}</tbody></table>` : "";
   const chain = plan.chain ? `<h2 class="plan-chain">Darkmantle questline</h2><p class="empty-note">${esc(plan.chain.note)} Prices are today's lowest on the AH; mats in your bags aren't tracked.</p>${chainHtml(plan.chain)}` : "";
-  return { have, total, html: `<p class="empty-note">${esc(plan.note || "")}</p><table class="rows up-list q-ups my-plan"><tbody>${html}</tbody></table>${chain}` };
+  return { have, total, html: `<p class="empty-note">${esc(plan.note || "")}</p><table class="rows up-list q-ups my-plan"><tbody>${html}</tbody></table>${runs}${chain}` };
 }
 
 function charTab(t) {
@@ -1267,12 +1297,6 @@ async function renderChar(p) {
   const c = chars.find((x) => x.guid === p.get("c")) || chars.find((x) => x.guid === saved) || chars[0];
   try { localStorage.setItem("ahb.char", c.guid); } catch (_) { /* storage is optional */ }
   $("#c-pick").innerHTML = chars.map((x) => `<option value="${esc(x.guid)}"${x === c ? " selected" : ""}>${esc(x.name)} · ${x.level} ${esc(x.class?.toLowerCase() || "")}</option>`).join("");
-  const own = myPlan(c);
-  $("#c-tabs a[data-t=mine]").hidden = !own;
-  $("#c-mine .panel-body").innerHTML = own ? own.html : '<p class="empty-note">No plan for this class.</p>';
-  $("#c-mine .hint").textContent = own ? `${own.have} of ${own.total} pieces` : "";
-  const shown = charTab(p.get("t"));
-  if (shown === "mine" && !own) charTab("over");
 
   const specs = Object.keys(data.bis?.[c.class] || {});
   let spec = null;
@@ -1280,6 +1304,12 @@ async function renderChar(p) {
   if (!specs.includes(spec)) spec = guessSpec(c);
   $("#c-spec").innerHTML = specs.map((s) => `<option${s === spec ? " selected" : ""}>${esc(s)}</option>`).join("");
   $("#c-spec").hidden = !specs.length;
+  const own = myPlan(c, spec, $("#c-high").checked);
+  $("#c-tabs a[data-t=mine]").hidden = !own;
+  $("#c-mine .panel-body").innerHTML = own ? own.html : '<p class="empty-note">No plan for this class.</p>';
+  $("#c-mine .hint").textContent = own ? `${own.have} of ${own.total} pieces` : "";
+  const shown = charTab(p.get("t"));
+  if (shown === "mine" && !own) charTab("over");
   $("#c-meta").innerHTML = [c.zone, c.money != null ? money(c.money) : "", c.t ? `saved ${ago(c.t)}` : ""].filter(Boolean).join(" · ");
 
   const high = $("#c-high").checked;

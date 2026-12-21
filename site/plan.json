@@ -304,6 +304,17 @@
        ]
       }
      ]
+    },
+    "runs": {
+      "Stratholme: Undead": [[[8945], 1, "Dead Man's Plea: rescue Ysida from Baron Rivendare"]],
+      "Stratholme: Living": [[[8966, 8967, 8968, 8969, 8989, 8990, 8991, 8992], 2, "Jarien and Sothos, if you're given them (two of four summoned bosses)", 2]],
+      "Scholomance": [[[8966, 8967, 8968, 8969, 8989, 8990, 8991, 8992], 2, "Kormok, if you're given him (two of four summoned bosses)", 2]],
+      "Blackrock Depths": [[[9015], 1, "The Challenge: Theldren in the Ring of the Law"], [[8961], 2, "Three Kings of Flame: Lord Incendius"]],
+      "Dire Maul: West": [[[8949], 1, "Falrin Treeshaper in the Athenaeum (library)"], [[8950], 1, "Jeering Spectre's Essence"]],
+      "Dire Maul: North": [[[8949], 1, "Ogre Warbeads (25; Blackrock Spire ogres count too)"]],
+      "Dire Maul: East": [[[8966, 8967, 8968, 8969, 8989, 8990, 8991, 8992], 2, "Isalien, if you're given her (two of four summoned bosses)", 2]],
+      "Lower Blackrock Spire": [[[8949], 1, "Ogre Warbeads (25; Dire Maul ogres count too)"], [[8994], 2, "Blackrock Bracers (40)"], [[8966, 8967, 8968, 8969, 8989, 8990, 8991, 8992], 2, "Mor Grayhoof, if you're given him (two of four summoned bosses)", 2]],
+      "Upper Blackrock Spire": [[[8961], 2, "Three Kings of Flame: Pyroguard Emberseer"], [[8995], 2, "Lord Valthalak, summoned"]]
     }
   }
 }
