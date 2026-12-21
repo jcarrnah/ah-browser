@@ -33,7 +33,7 @@ renderer (`gxRestart`, also a key binding under AddOns) with a log of where it h
 saves every CVar with its default to check names and ranges. KelaGraphics changes the same settings: keep it disabled.
 
 **Characters for the site** (`Character.lua`): at login and every `/reload` or logout it saves each character's gear,
-quest log and finished quests, plus OneForAll's BiS lists for the class (through OneForAll's public API), for the site's
+the gear in its bags (and in the bank, as of the last time the bank was open), quest log and finished quests, plus OneForAll's BiS lists for the class (through OneForAll's public API), for the site's
 Character page. The site is behind Cloudflare Access, since this is personal.
 
 ## AH Browser site
@@ -73,13 +73,14 @@ chance a clear drops an upgrade (OneForAll's drop chances; 10% assumed where it 
 item moves you up the list; a dungeon's plan page lists its upgrades by boss with drop chances, its quests with how far
 along each prerequisite chain you are (Wowhead Forever links), and the keys it needs.
 The page has four tabs: **Overview** (biggest upgrades: the largest jumps up a slot's list, what you can wear and
-get most easily first; the top of the farm plan; enchants still to do), **Gear** (every slot), **Dungeons** (opened
+get most easily first, after any piece in your bags or bank that beats what you wear ("equip it"); the top of the
+farm plan; enchants still to do), **Gear** (every slot; a better piece you carry is shown, and what you carry is never listed as an upgrade to get), **Dungeons** (opened
 when a quest of it is in your log) and **Quest log**.
 `luajit tools\dungeons.lua` rebuilds `site/dungeons.json` and `site/enchants.json` from OneForAll's data files after
 OneForAll updates. `python tools\questrewards.py` rebuilds `site/quests.json` (every quest that rewards an item on a BiS
 list, with its prerequisites and who gives it where) for the Overview's **Quest upgrades**: the quest rewards that beat
 what you wear, best BiS rank first, tagged when it's a dungeon or raid quest, with the first step of the chain still to do.
-Dungeon Set 1 → 2 (T0 → T0.5) quests are tagged too, with the set pieces they take (✓ worn); the Gear tab marks a worn
+Dungeon Set 1 → 2 (T0 → T0.5) quests are tagged too, with the set pieces they take (✓ worn or carried); the Gear tab marks a worn
 set piece with the quest that upgrades it. Forever gave those Set 2 pieces new item ids and copied the quests (84xxx):
 the tool maps them by name, or by the reward container they come out of (QuestieDB) where Forever renamed the piece.
 `python tools\sources.py` rebuilds `site/sources.json`: where every other BiS item comes from (crafted, with its reagents

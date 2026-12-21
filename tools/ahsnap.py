@@ -429,8 +429,13 @@ def bis_names(bis):
     return {k: v for k, v in out.items() if v[0]}
 
 
+def links(v):
+    """[parse_link(...)] for a saved list of item links (a Lua list may come back as a dict)"""
+    return [p for p in (parse_link(x) for x in as_list(v) if isinstance(x, str)) if p]
+
+
 def write_characters(wow):
-    """site/data/characters.json from LetsGetRich's saved characters on every account (gear, quests, finished quests)
+    """site/data/characters.json from LetsGetRich's saved characters on every account (gear, bags, bank, quests, finished quests)
     and the BiS lists it read from OneForAll. Only on the user's own site, which is behind Cloudflare Access.
     True when it changed."""
     chars, bis = {}, {}
@@ -450,7 +455,7 @@ def write_characters(wow):
     for guid, copies in records.items():
         copies.sort(key=lambda c: -(c.get("t") or 0))
         c = dict(copies[0])
-        for field in ("gear", "completed", "quests"):
+        for field in ("gear", "completed", "quests", "bank"):
             if not c.get(field):
                 c[field] = next((o[field] for o in copies if o.get(field)), c.get(field))
         gear = c.get("gear") or {}
@@ -463,6 +468,8 @@ def write_characters(wow):
             "race": c.get("race"), "faction": c.get("faction"), "level": c.get("level"), "zone": c.get("zone"),
             "money": c.get("money"), "t": c.get("t"),
             "gear": {str(k): parse_link(v) for k, v in items if isinstance(v, str) and parse_link(v)},
+            # gear in the bags and the bank (as of its last visit): owned, so not an upgrade to get
+            "bags": links(c.get("bags")), "bank": links(c.get("bank")),
             "quests": [q for q in as_list(c.get("quests")) if isinstance(q, dict)],
             "completed": [int(x) for x in str(done).split(",") if x.strip().isdigit()],
         }

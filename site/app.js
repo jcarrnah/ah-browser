@@ -758,6 +758,27 @@ function sideId(id, c) {
 // the BiS list of one slot for a spec, as positive ids, your side's versions
 const bisList = (c, spec, slot) => [...new Set((state.chars.bis?.[c.class]?.[spec]?.[slot] || []).map((x) => sideId(Math.abs(+x), c)))];
 
+// gear you have but don't wear: item id -> "bags" | "bank" (the bank as of your last visit there)
+function carried(c) {
+  if (!c._carried) {
+    c._carried = new Map();
+    for (const [where, list] of [["bank", c.bank], ["bags", c.bags]]) for (const x of list || []) c._carried.set(x[0], where);
+  }
+  return c._carried;
+}
+// your best place on a slot's list, worn or carried: { at (list.length when nothing you have is on it), id, where }
+// (where = "bags" / "bank" when a piece you carry beats what you wear)
+function bestOwned(c, list, inv, slot) {
+  const worn = c.gear[inv]?.[0];
+  const other = PAIR[slot] ? c.gear[PAIR[slot]]?.[0] : null;   // the ring / trinket on your other slot
+  let at = worn != null && list.includes(worn) ? list.indexOf(worn) : list.length, id = worn ?? null, where = null;
+  for (const [cid, w] of carried(c)) {
+    const i = list.indexOf(cid);
+    if (cid !== other && i >= 0 && i < at) { at = i; id = cid; where = w; }
+  }
+  return { at, id, where };
+}
+
 // the spec whose list your gear matches best (wearing the BiS pick counts most)
 function guessSpec(c) {
   const specs = Object.keys(state.chars.bis?.[c.class] || {});
@@ -874,11 +895,14 @@ function upgrades(c, spec, high) {
     const worn = c.gear[inv] || null;
     const other = PAIR[slot] ? c.gear[PAIR[slot]]?.[0] : null;
     const rank = worn ? list.indexOf(worn[0]) : -1;
-    const better = list.slice(0, rank < 0 ? list.length : rank).filter((id) => id !== other);
+    // above the best piece you have (worn or carried), and not one you carry already
+    const own = bestOwned(c, list, inv, slot);
+    const better = list.slice(0, own.at).filter((id) => id !== other && !carried(c).has(id));
     const ups = (high ? better : better.filter((id) => itemReq(id) <= (c.level || 60) + SOON)).filter((id) => !hiddenUp(id, c));
     const later = better.filter((id) => !ups.includes(id)).map(itemReq).filter(Boolean);
     ups.forEach((id) => all.add(id));
-    return { slot, inv, worn, rank, size: list.length, ups, next: later.length ? Math.min(...later) : null };
+    return { slot, inv, worn, rank, size: list.length, ups, next: later.length ? Math.min(...later) : null,
+      bag: own.where ? { id: own.id, rank: own.at, where: own.where } : null };
   });
   return { rows, all };
 }
@@ -913,14 +937,14 @@ function enchantLine(c, spec, x) {
 // (0..1: from the bottom of the list or an empty slot to its BiS = 1); null when it's no upgrade
 function itemGain(c, spec, id, high) {
   if (!high && itemReq(id) > (c.level || 60) + SOON) return null;
+  if (carried(c).has(id)) return null;   // you have it: the "in your bags" lines say so
   let best = null;
   for (const [inv, slot] of GEAR_SLOTS) {
     const list = bisList(c, spec, slot);
     const at = list.indexOf(id);
     if (at < 0) continue;
     if (PAIR[slot] && c.gear[PAIR[slot]]?.[0] === id) continue;
-    const worn = c.gear[inv]?.[0];
-    const cur = worn != null && list.includes(worn) ? list.indexOf(worn) : list.length;
+    const cur = bestOwned(c, list, inv, slot).at;   // a better piece in your bags counts as had
     if (at >= cur) continue;
     const gain = (cur - at) / list.length;
     if (!best || gain > best.gain) best = { gain, slot, rank: at, size: list.length };
@@ -1217,9 +1241,18 @@ async function renderChar(p) {
 
   // overview: biggest upgrades
   const best = specs.length ? biggestUpgrades(c, spec, high, all) : [];
+  // pieces you carry that beat what you wear: equip them first
+  const equip = rows.filter((x) => x.bag);
+  const fromTxt = (x) => !x.worn ? "empty" : x.rank >= 0 ? `#${x.rank + 1}` : "off the list";
+  const equipHtml = equip.map((x) => {
+    const gain = ((x.rank >= 0 ? x.rank : x.size) - x.bag.rank) / x.size;
+    return `<tr><td class="name">${itemA(x.bag.id)}<span class="tag hot">In your ${x.bag.where}</span>
+        <span class="sub">${SLOT_LABEL[x.slot]} · ${fromTxt(x)} → ${x.bag.rank === 0 ? "<b class=\"bisw\">BiS</b>" : `#${x.bag.rank + 1}`} · ${x.bag.where === "bank" ? "take it out and equip it" : "equip it"}</span></td>
+      <td class="gain-col"><span class="gain" title="${Math.round(gain * 100)}% of the way up the list"><i style="width:${Math.max(4, Math.round(gain * 100))}%"></i></span></td></tr>`;
+  }).join("");
   $("#c-best .panel-body").innerHTML = !specs.length
     ? '<p class="empty-note">No BiS lists for this class yet: they come from OneForAll at your next /reload.</p>'
-    : best.length ? `<table class="rows up-list"><tbody>${best.slice(0, 12).map((x) => {
+    : best.length || equip.length ? `<table class="rows up-list"><tbody>${equipHtml}${best.slice(0, 12).map((x) => {
       const src = (state.itemSrc.get(x.id) || []).find((s) => mine(s.faction, c));
       const req = itemReq(x.id);
       return `<tr><td class="name">${itemA(x.id)}${req > lvl ? `<span class="rank off">level ${req}</span>` : ""}${srcTag(x.id, c)}
@@ -1233,7 +1266,7 @@ async function renderChar(p) {
   const qups = specs.length ? questUpgrades(c, spec, high) : [];
   const QTOP = 10;
   $("#c-quests").hidden = !specs.length;
-  const wornIds = new Set(Object.values(c.gear || {}).map((g) => g?.[0]));
+  const wornIds = new Set([...Object.values(c.gear || {}).map((g) => g?.[0]), ...carried(c).keys()]);
   const upTag = (u) => `${itemA(u.id, u.name)} <span class="src">${SLOT_LABEL[u.g.slot]}</span> ${u.g.rank === 0 ? '<span class="rank bis">BiS</span>' : `<span class="rank">#${u.g.rank + 1} of ${u.g.size}</span>`}`;
   $("#c-quests .panel-body").innerHTML = qups.length ? `<table class="rows up-list q-ups"><tbody>${qups.slice(0, QTOP).map((x, i) => {
     const next = x.steps[0];
@@ -1242,7 +1275,7 @@ async function renderChar(p) {
       : x.raid ? `<span class="tag hot">Raid: ${esc(x.raid)}</span>` : x.dungeon ? `<a class="tag hot" href="${planHref(x.dungeon)}">Dungeon: ${esc(x.dungeon)}</a>` : "";
     const st = { log: '<span class="rank bis">in your log</span>', can: "", later: `<span class="rank off">level ${x.q.req}</span>`,
       chain: `<span class="rank">chain: ${x.steps.length} step${x.steps.length > 1 ? "s" : ""} first</span>` }[x.state];
-    // a set upgrade: the pieces it takes, ✓ the ones you wear (others may be in your bags), else where they drop
+    // a set upgrade: the pieces it takes, ✓ the ones you wear or carry, else where they drop
     const hand = x.set && x.q.need ? `<span class="sub">Hand in: ${x.q.need.map(([id, name]) => wornIds.has(id)
       ? `<span class="ok">✓</span> ${itemA(id, name)}` : `${itemA(id, name)}${whereFrom(id, c).length ? ` <span class="muted">(${esc(whereFrom(id, c)[0])})</span>` : ""}`).join(", ")}</span>
       ${x.q.text ? `<span class="sub muted">${esc(x.q.text)}</span>` : ""}` : "";
@@ -1293,7 +1326,7 @@ async function renderChar(p) {
       const more = x.ups.slice(3);
       return `<tr><td class="slot">${SLOT_LABEL[x.slot]}</td>
         <td class="name">${x.worn ? itemA(x.worn[0], x.worn[1] || null, x.worn[2]) : '<span class="muted">empty</span>'}${x.worn ? rankTag(x.rank, x.size) : ""}${enchantLine(c, spec, x)}${setNote(x.worn?.[0])}</td>
-        <td>${x.rank === 0 ? '<span class="muted small">best in slot</span>' : none || `<ul class="ups">${x.ups.slice(0, 3).map(upLi).join("")}</ul>${more.length ? `<details class="more-ups"><summary>${more.length} more</summary><ul class="ups">${more.map(upLi).join("")}</ul></details>` : ""}`}</td></tr>`;
+        <td>${x.bag ? `<span class="ench">In your ${x.bag.where}: ${itemA(x.bag.id)} ${rankTag(x.bag.rank, x.size)} · equip it</span>` : ""}${x.rank === 0 ? '<span class="muted small">best in slot</span>' : x.bag && !x.ups.length ? "" : none || `<ul class="ups">${x.ups.slice(0, 3).map(upLi).join("")}</ul>${more.length ? `<details class="more-ups"><summary>${more.length} more</summary><ul class="ups">${more.map(upLi).join("")}</ul></details>` : ""}`}</td></tr>`;
     }).join("")}</tbody></table>`;
 
   // dungeons tab: closed unless a quest of it is in your log

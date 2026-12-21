@@ -1,7 +1,8 @@
 -- Character: what the AH Browser's character page needs, saved at login and at every /reload or logout (the game
 -- writes LetsGetRichDB then; tools/ahsnap.py reads it into the site's characters.json):
 --   chars[GUID] = { name, realm, class, race, faction, level, zone, money, t,
---                   gear = { [slot id] = item link }, quests = { { id, title, level, done } }, completed = "id,id,..." }
+--                   gear = { [slot id] = item link }, bags = { links }, bank = { links } (gear only; the bank as of
+--                   its last visit), quests = { { id, title, level, done } }, completed = "id,id,..." }
 --   bis[CLASS] = { [spec] = { [slot] = { item IDs, BiS first } } }   from OneForAll's public API (OneForAll_API)
 -- Only this account's own characters, only for the user's own site (behind Cloudflare Access).
 local _, ns = ...
@@ -23,6 +24,44 @@ function C.Gear()
   end
   return gear
 end
+
+-- gear you carry but don't wear, as item links: what's in these containers that can be equipped
+local SKIP_EQUIP = { [""] = true, INVTYPE_NON_EQUIP = true, INVTYPE_NON_EQUIP_IGNORE = true, INVTYPE_BAG = true,
+  INVTYPE_QUIVER = true, INVTYPE_AMMO = true }
+local function Carried(bags)
+  local CC = C_Container
+  local num = CC and CC.GetContainerNumSlots or GetContainerNumSlots
+  local link = CC and CC.GetContainerItemLink or GetContainerItemLink
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  local out = {}
+  for _, bag in ipairs(bags) do
+    for slot = 1, call(num, bag) or 0 do
+      local l = call(link, bag, slot)
+      if type(l) == "string" then
+        local equip = select(4, call(instant, l))
+        if equip == nil and type(instant) == "function" then equip = "" end   -- no info: not gear we can rank
+        if type(instant) ~= "function" or not SKIP_EQUIP[equip] then out[#out + 1] = l end
+      end
+    end
+  end
+  return out
+end
+
+-- the backpack and the four bags
+function C.Bags()
+  local bags = {}
+  for b = 0, NUM_BAG_SLOTS or 4 do bags[#bags + 1] = b end
+  return Carried(bags)
+end
+
+-- the bank and its bags: readable only while the bank is open
+function C.Bank()
+  local first = (NUM_BAG_SLOTS or 4) + 1
+  local bags = { BANK_CONTAINER or -1 }
+  for b = first, first + (NUM_BANKBAGSLOTS or 7) - 1 do bags[#bags + 1] = b end
+  return Carried(bags)
+end
+local bankOpen = false
 
 -- the quest log: { { id, title, level, done } }, headers left out
 function C.QuestLog()
@@ -89,8 +128,10 @@ function C.Save(atLogout)
     faction = call(UnitFactionGroup, "player"), level = call(UnitLevel, "player"),
     zone = call(GetRealZoneText) or call(GetZoneText), money = call(GetMoney), t = call(time),
     gear = C.Gear(), quests = C.QuestLog(), completed = C.Completed(),
+    bags = C.Bags(), bank = bankOpen and C.Bank() or old.bank,
   }
   if next(new.gear) == nil and old.gear then new.gear = old.gear end
+  if atLogout and next(new.bags) == nil and old.bags then new.bags = old.bags end
   if new.completed == "" and old.completed then new.completed = old.completed end
   if atLogout and old.quests then new.quests = old.quests end
   if atLogout and not new.zone then new.zone = old.zone end
@@ -112,5 +153,8 @@ local function Soon()
 end
 ns.On("PLAYER_LOGIN", function() ns.After(10, function() pcall(C.Save) end) end)
 for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_LEVEL_UP",
-  "ZONE_CHANGED_NEW_AREA" }) do ns.On(e, Soon) end
+  "ZONE_CHANGED_NEW_AREA", "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED" }) do ns.On(e, Soon) end
+-- the bank: saved while it's open, and once more as it closes (after that it can't be read; the saved copy stays)
+ns.On("BANKFRAME_OPENED", function() bankOpen = true; Soon() end)
+ns.On("BANKFRAME_CLOSED", function() pcall(C.Save); bankOpen = false end)
 ns.On("PLAYER_LOGOUT", function() pcall(C.Save, true) end)
