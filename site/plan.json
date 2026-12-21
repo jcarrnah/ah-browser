@@ -16,6 +16,294 @@
       { "slot": "finger1", "label": "Rings", "items": [[272408, "Cutthroat's Signet", 3], [19325, "Don Julio's Band"], [17713, "Blackstone Ring", 3]], "note": "Wear two of the three." },
       { "slot": "trinket1", "items": [[22321, "Heart of Wyrmthalak", 3]] },
       { "slot": "weapon", "label": "Weapons", "optional": true, "items": [[278670, "Edge of Obsession", 4], [12590, "Felstriker", 4], [12940, "Dal'Rend's Sacred Charge", 3], [12939, "Dal'Rend's Tribal Guardian", 3]], "note": "Prefer ones you can buy; these are good too. Not counted in the total." }
-    ]
+    ],
+    "chain": {
+     "note": "Bracers, spaulders and footpads come in part 1. The cap is the very last reward, so it needs part 2. To stop early, wear the Darkmantle Belt or Grips from Just Compensation as your 4th set piece.",
+     "parts": [
+      {
+       "title": "Part 1: spaulders and footpads",
+       "steps": [
+        {
+         "q": [
+          8921
+         ],
+         "gold": 40,
+         "items": [
+          [
+           16006,
+           "Delicate Arcanite Converter",
+           1
+          ],
+          [
+           16203,
+           "Greater Eternal Essence",
+           4
+          ],
+          [
+           13423,
+           "Stonescale Oil",
+           10
+          ],
+          [
+           22338,
+           "Volcanic Ash",
+           25
+          ]
+         ]
+        },
+        {
+         "q": [
+          8924
+         ],
+         "how": "12 each of Scorched (Silithus), Frozen (Winterspring) and Stable Ectoplasm (Eastern Plaguelands)"
+        },
+        {
+         "q": [
+          8925
+         ],
+         "how": "Magma Lord Bokk, Burning Steppes"
+        },
+        {
+         "q": [
+          8928
+         ],
+         "items": [
+          [
+           21939,
+           "Fel Elemental Rod",
+           1
+          ]
+         ],
+         "how": "Or from the imp in the cave at the entrance of Darkwhisper Gorge, Winterspring"
+        },
+        {
+         "q": [
+          84175
+         ],
+         "items": [
+          [
+           16713,
+           "Shadowcraft Belt",
+           1
+          ],
+          [
+           16712,
+           "Shadowcraft Gloves",
+           1
+          ]
+         ],
+         "how": "Keep your Shadowcraft Belt for this step. Gives the Darkmantle Belt and Grips"
+        },
+        {
+         "q": [
+          8945
+         ],
+         "how": "Stratholme: rescue Ysida from Baron Rivendare"
+        },
+        {
+         "q": [
+          8947
+         ],
+         "items": [
+          [
+           11371,
+           "Dark Iron Bar",
+           3
+          ],
+          [
+           12810,
+           "Enchanted Leather",
+           20
+          ],
+          [
+           14342,
+           "Mooncloth",
+           3
+          ],
+          [
+           15407,
+           "Cured Rugged Hide",
+           4
+          ]
+         ]
+        },
+        {
+         "q": [
+          8949
+         ],
+         "items": [
+          [
+           21982,
+           "Ogre Warbeads",
+           25
+          ]
+         ],
+         "how": "Ogres in Dire Maul or Blackrock Spire"
+        },
+        {
+         "q": [
+          8950
+         ],
+         "items": [
+          [
+           22224,
+           "Jeering Spectre's Essence",
+           1
+          ],
+          [
+           20520,
+           "Dark Rune",
+           4
+          ],
+          [
+           14344,
+           "Large Brilliant Shard",
+           8
+          ]
+         ],
+         "how": "The Essence is a quest drop in Dire Maul"
+        },
+        {
+         "q": [
+          9015
+         ],
+         "how": "Blackrock Depths, Ring of the Law: Theldren and his gladiators"
+        },
+        {
+         "q": [
+          84191
+         ],
+         "items": [
+          [
+           16711,
+           "Shadowcraft Boots",
+           1
+          ],
+          [
+           16709,
+           "Shadowcraft Pants",
+           1
+          ],
+          [
+           16708,
+           "Shadowcraft Spaulders",
+           1
+          ]
+         ],
+         "how": "Gives the Darkmantle Spaulders, Footpads and Pants"
+        }
+       ]
+      },
+      {
+       "title": "Part 2: only for the cap",
+       "steps": [
+        {
+         "q": [
+          8961
+         ],
+         "items": [
+          [
+           22014,
+           "Hallowed Brazier",
+           1
+          ]
+         ],
+         "how": "Brazier: Argent Dawn quartermasters. Also needs the Incendicite of Incendius, Ember of Emberseer and Ash of Asharell"
+        },
+        {
+         "q": [
+          8962,
+          8963,
+          8964,
+          8965
+         ],
+         "how": "You get one of four: Druidical Remains, Starbreeze Village Relic, Brilliant Sword of Zealotry or Soul Ashes of the Banished"
+        },
+        {
+         "q": [
+          8966,
+          8967,
+          8968,
+          8969
+         ],
+         "how": "Summon and kill the boss you're given: Mor Grayhoof, Isalien, Jarien and Sothos, or Kormok"
+        },
+        {
+         "q": [
+          8970
+         ],
+         "items": [
+          [
+           22094,
+           "Bloodkelp",
+           20
+          ]
+         ],
+         "how": "Strashaz naga"
+        },
+        {
+         "q": [
+          8985,
+          8986,
+          8987,
+          8988
+         ],
+         "how": "One of the same four components again"
+        },
+        {
+         "q": [
+          8989,
+          8990,
+          8991,
+          8992
+         ],
+         "how": "A second summoned boss"
+        },
+        {
+         "q": [
+          8994
+         ],
+         "items": [
+          [
+           13512,
+           "Flask of Supreme Power",
+           1
+          ],
+          [
+           22138,
+           "Blackrock Bracer",
+           40
+          ]
+         ],
+         "how": "Bracers: orcs in Blackrock Spire"
+        },
+        {
+         "q": [
+          8995
+         ],
+         "how": "Summon and kill Lord Valthalak"
+        },
+        {
+         "q": [
+          9010
+         ],
+         "items": [
+          [
+           16707,
+           "Shadowcraft Cap",
+           1
+          ],
+          [
+           16721,
+           "Shadowcraft Tunic",
+           1
+          ]
+         ],
+         "how": "Gives the Darkmantle Cap and Tunic"
+        }
+       ]
+      }
+     ]
+    }
   }
 }

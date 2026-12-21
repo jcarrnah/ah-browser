@@ -1113,7 +1113,26 @@ function myPlan(c) {
     return `<tr><td class="slot">${esc(x.label || SLOT_LABEL[x.slot])}</td><td class="name">${items}${x.note ? `<span class="sub muted">${esc(x.note)}</span>` : ""}${
       missing && x.items.length === 1 && now ? `<span class="sub muted">Now wearing: ${itemA(now[0], now[1], now[2])}</span>` : ""}</td></tr>`;
   }).join("");
-  return { have, total, html: `<p class="empty-note">${esc(plan.note || "")}</p><table class="rows up-list q-ups my-plan"><tbody>${html}</tbody></table>` };
+  // the set's questline: what each step takes, at today's lowest AH prices; steps you've done are ticked
+  const chainHtml = (ch) => ch.parts.map((part) => {
+    let cost = 0;
+    const steps = part.steps.map((x) => {
+      const ok = x.q.some((qid) => done.has(qid));
+      const mats = (x.items || []).map(([id, name, n]) => {
+        const own = has(id), p = state.byKey.get(String(id))?.min;
+        if (!ok && !own && p != null) cost += p * n;
+        const at = p != null ? money(p * n) : esc(whereFrom(id, c)[0] || "not on the AH");
+        return `<span class="sub">${own && !ok ? '<span class="ok">✓</span> ' : ""}${n > 1 ? `${n} × ` : ""}${itemA(id, name)}${ok || own ? "" : ` <span class="muted">${at}</span>`}</span>`;
+      }).join("");
+      if (!ok && x.gold) cost += x.gold * 10000;
+      const open = x.q.find((qid) => inLog.has(qid)) ?? x.q[0];
+      return `<tr><td class="star-col">${ok ? '<span class="ok">✓</span>' : '<span class="muted">○</span>'}</td><td class="name">${whA("quest", open, state.quests.quests[open]?.name || `quest ${open}`)}${
+        !ok && x.q.some((qid) => inLog.has(qid)) ? '<span class="rank bis">in your log</span>' : ""}${ok ? "" : `${mats}${x.gold ? `<span class="sub">Plus ${money(x.gold * 10000)} to hand in</span>` : ""}${x.how ? `<span class="sub muted">${esc(x.how)}</span>` : ""}`}</td></tr>`;
+    }).join("");
+    return `<h3 class="plan-part">${esc(part.title)} <span class="muted small">still to buy: about ${money(cost)}</span></h3><table class="rows up-list q-ups my-plan"><tbody>${steps}</tbody></table>`;
+  }).join("");
+  const chain = plan.chain ? `<h2 class="plan-chain">Darkmantle questline</h2><p class="empty-note">${esc(plan.chain.note)} Prices are today's lowest on the AH; mats in your bags aren't tracked.</p>${chainHtml(plan.chain)}` : "";
+  return { have, total, html: `<p class="empty-note">${esc(plan.note || "")}</p><table class="rows up-list q-ups my-plan"><tbody>${html}</tbody></table>${chain}` };
 }
 
 function charTab(t) {

@@ -374,3 +374,4 @@ details.mats ul { list-style: none; padding: 0 0 0 12px; margin: 2px 0; }
 details.mats p { margin: 2px 0 2px 12px; }
 .my-plan .plan-item + .plan-item { margin-top: 8px; }
 .my-plan td { vertical-align: top; }
+.plan-chain, .plan-part { margin: 18px 12px 4px; }
