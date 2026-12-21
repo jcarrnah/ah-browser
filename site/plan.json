@@ -1,0 +1,21 @@
+{
+  "ROGUE": {
+    "note": "Subtlety with a Combat-style kit: any weapon type. Darkmantle 4-piece (cap, spaulders, bracers, footpads) beats 5-piece, so no Darkmantle belt.",
+    "have": [278670],
+    "slots": [
+      { "slot": "head", "items": [[226829, "Darkmantle Cap"]] },
+      { "slot": "neck", "items": [[15411, "Mark of Fordring"]] },
+      { "slot": "shoulder", "items": [[226826, "Darkmantle Spaulders"]] },
+      { "slot": "back", "items": [[13340, "Cape of the Black Baron", 3]] },
+      { "slot": "chest", "items": [[252483, "Dawn Armor", 4]] },
+      { "slot": "wrist", "items": [[226830, "Darkmantle Bracers", 3]] },
+      { "slot": "hands", "items": [[15063, "Devilsaur Gauntlets", 3]] },
+      { "slot": "waist", "items": [[272395, "Assassin's Waistguard", 4]], "note": "The Reals cap is 165: buy this or the Signet, then save for the other." },
+      { "slot": "legs", "items": [[15062, "Devilsaur Leggings", 3]] },
+      { "slot": "feet", "items": [[226831, "Darkmantle Footpads"]] },
+      { "slot": "finger1", "label": "Rings", "items": [[272408, "Cutthroat's Signet", 3], [19325, "Don Julio's Band"], [17713, "Blackstone Ring", 3]], "note": "Wear two of the three." },
+      { "slot": "trinket1", "items": [[22321, "Heart of Wyrmthalak", 3]] },
+      { "slot": "weapon", "label": "Weapons", "optional": true, "items": [[278670, "Edge of Obsession", 4], [12590, "Felstriker", 4], [12940, "Dal'Rend's Sacred Charge", 3], [12939, "Dal'Rend's Tribal Guardian", 3]], "note": "Prefer ones you can buy; these are good too. Not counted in the total." }
+    ]
+  }
+}

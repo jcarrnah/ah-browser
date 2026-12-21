@@ -691,6 +691,7 @@ const CLASS_BIT = { WARRIOR: 1, PALADIN: 2, HUNTER: 4, ROGUE: 8, PRIEST: 16, SHA
 
 async function loadChars() {
   if (!state.chars) state.chars = await getJSON("data/characters.json").catch(() => ({ chars: [], bis: {}, names: {} }));
+  if (!state.myPlan) state.myPlan = await getJSON("plan.json").catch(() => ({}));   // your own gear plan, by class
   if (!state.enchants) state.enchants = await getJSON("enchants.json").catch(() => ({ bis: {}, info: {}, text: {} }));
   if (!state.dungeons) {
     state.dungeons = (await getJSON("dungeons.json").catch(() => ({ dungeons: [] }))).dungeons;
@@ -1072,7 +1073,49 @@ async function renderPlan(p) {
 }
 
 // the Character page's tabs: overview, gear, dungeons, quest log (#...&t=, remembered in this browser)
-const CTABS = ["over", "gear", "dng", "log"];
+const CTABS = ["over", "mine", "gear", "dng", "log"];
+// My plan (plan.json): the pieces you picked yourself, ✓ the ones you wear or carry, and how to get the rest.
+// { html, have, total }, or null when your class has no plan
+function myPlan(c) {
+  const plan = state.myPlan?.[c.class];
+  if (!plan) return null;
+  const done = new Set(c.completed || []);
+  const inLog = new Set((c.quests || []).map((q) => q.id));
+  const worn = new Set(Object.values(c.gear || {}).map((g) => g?.[0]));
+  const has = (id) => worn.has(id) ? "wearing it" : carried(c).has(id) ? `in your ${carried(c).get(id)}` : (plan.have || []).includes(id) ? "you have it" : "";
+  // the quest that gives it: the pieces to hand in and the next step of its chain
+  const questHtml = (id) => {
+    const qid = state.quests.items[id]?.quests.find((x) => forMe(state.quests.quests[x], c));
+    const q = state.quests.quests[qid];
+    if (!q) return "";
+    const steps = done.has(qid) ? [] : questSteps(qid, c, done).filter((s) => s.id !== qid);
+    const next = steps[0], from = next ? next.q : q;
+    const st = done.has(qid) ? "done" : inLog.has(qid) ? "in your log" : steps.length ? `chain: ${steps.length} step${steps.length > 1 ? "s" : ""} first` : "ready to take";
+    return `<span class="sub">${whA("quest", qid, q.name)} <span class="rank">${st}</span></span>
+      ${q.need ? `<span class="sub">Hand in: ${q.need.map(([nid, name]) => has(nid) ? `<span class="ok">✓</span> ${itemA(nid, name)}`
+        : `${itemA(nid, name)}${whereFrom(nid, c).length ? ` <span class="muted">(${esc(whereFrom(nid, c)[0])})</span>` : ""}`).join(", ")}</span>` : ""}
+      ${next ? `<span class="sub">${inLog.has(next.id) ? "Next, in your log:" : "Next step:"} ${whA("quest", next.id, next.q?.name || `quest ${next.id}`)}</span>` : ""}
+      ${!done.has(qid) && from && giverText(from, c) ? `<span class="sub">From ${giverText(from, c)}</span>` : ""}`;
+  };
+  let have = 0, total = 0;
+  const html = plan.slots.map((x) => {
+    const inv = GEAR_SLOTS.find(([, s]) => s === x.slot)[0];
+    const missing = x.items.some(([id]) => !has(id));
+    const now = c.gear?.[inv];
+    const items = x.items.map(([id, name, q]) => {
+      const h = has(id);
+      if (!x.optional) { total++; if (h) have++; }
+      const quest = h ? "" : questHtml(id);
+      const from = h || quest ? "" : whereFrom(id, c).join(" · ");
+      return `<div class="plan-item">${h ? '<span class="ok">✓</span>' : '<span class="muted">○</span>'} ${itemA(id, name, q)}${h ? `<span class="rank bis">${h}</span>` : srcTag(id, c)}
+        ${from ? `<span class="sub">${esc(from)}</span>` : ""}${quest}${h || quest || from && srcOf(id, c).k === "dungeon" ? "" : srcLine(id, c)}</div>`;
+    }).join("");
+    return `<tr><td class="slot">${esc(x.label || SLOT_LABEL[x.slot])}</td><td class="name">${items}${x.note ? `<span class="sub muted">${esc(x.note)}</span>` : ""}${
+      missing && x.items.length === 1 && now ? `<span class="sub muted">Now wearing: ${itemA(now[0], now[1], now[2])}</span>` : ""}</td></tr>`;
+  }).join("");
+  return { have, total, html: `<p class="empty-note">${esc(plan.note || "")}</p><table class="rows up-list q-ups my-plan"><tbody>${html}</tbody></table>` };
+}
+
 function charTab(t) {
   if (!CTABS.includes(t)) {
     try { t = localStorage.getItem("ahb.ctab"); } catch (_) { /* storage is optional */ }
@@ -1205,7 +1248,12 @@ async function renderChar(p) {
   const c = chars.find((x) => x.guid === p.get("c")) || chars.find((x) => x.guid === saved) || chars[0];
   try { localStorage.setItem("ahb.char", c.guid); } catch (_) { /* storage is optional */ }
   $("#c-pick").innerHTML = chars.map((x) => `<option value="${esc(x.guid)}"${x === c ? " selected" : ""}>${esc(x.name)} · ${x.level} ${esc(x.class?.toLowerCase() || "")}</option>`).join("");
-  charTab(p.get("t"));
+  const own = myPlan(c);
+  $("#c-tabs a[data-t=mine]").hidden = !own;
+  $("#c-mine .panel-body").innerHTML = own ? own.html : '<p class="empty-note">No plan for this class.</p>';
+  $("#c-mine .hint").textContent = own ? `${own.have} of ${own.total} pieces` : "";
+  const shown = charTab(p.get("t"));
+  if (shown === "mine" && !own) charTab("over");
 
   const specs = Object.keys(data.bis?.[c.class] || {});
   let spec = null;
@@ -1232,6 +1280,7 @@ async function renderChar(p) {
   const dq = state.dungeons.flatMap((d) => (d.quests || []).filter((q) => mine(q.faction, c)));
   const plan = specs.length ? farmPlan(c, spec, high) : [];
   $("#c-sum").innerHTML = specs.length ? [
+    own ? stat("My plan", `<a href="#${new URLSearchParams({ v: "char", c: c.guid, t: "mine" })}">${own.have} of ${own.total}</a>`, "your own picks") : "",
     stat("Best in slot", `${nBis} of ${rows.length}`, `${spec} · OneForAll pre-raid list`),
     stat("Upgrades", all.size.toLocaleString(), high ? "any level" : `wearable by level ${lvl + SOON}`),
     stat("BiS enchants", `${enchRows.length - enchTodo.length} of ${enchRows.length}`, enchTodo.length ? `${enchTodo.length} to do` : "all done"),
